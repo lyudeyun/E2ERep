@@ -24,7 +24,7 @@ from prettytable import PrettyTable
 
 @DATASETS.register_module()
 class B2D_E2E_Dataset(Custom3DDataset):
-    def __init__(self, queue_length=4, bev_size=(200, 200),overlap_test=False,with_velocity=True,sample_interval=5,name_mapping= None,eval_cfg = None, map_root =None,map_file=None,past_frames=4, future_frames=4,predict_frames=12,planning_frames=6,patch_size = [102.4, 102.4],point_cloud_range = [-51.2, -51.2, -5.0, 51.2, 51.2, 3.0] ,occ_receptive_field=3,occ_n_future=6,occ_filter_invalid_sample=False,occ_filter_by_valid_flag=False,eval_mod=None,occ_frame_stride=1,*args, **kwargs):
+    def __init__(self, queue_length=4, bev_size=(200, 200),overlap_test=False,with_velocity=True,sample_interval=5,name_mapping= None,eval_cfg = None, map_root =None,map_file=None,past_frames=4, future_frames=4,predict_frames=12,planning_frames=6,patch_size = [102.4, 102.4],point_cloud_range = [-51.2, -51.2, -5.0, 51.2, 51.2, 3.0] ,occ_receptive_field=3,occ_n_future=6,occ_filter_invalid_sample=False,occ_filter_by_valid_flag=False,eval_mod=None,*args, **kwargs):
         super().__init__(*args, **kwargs)
         self.queue_length = queue_length
         self.bev_size = bev_size
@@ -45,10 +45,6 @@ class B2D_E2E_Dataset(Custom3DDataset):
         self.occ_n_future = occ_n_future  # future only
         self.occ_filter_invalid_sample = occ_filter_invalid_sample
         self.occ_filter_by_valid_flag = occ_filter_by_valid_flag
-        # frames between the occupancy / future-box steps. 1 (default) keeps the original behaviour: steps
-        # t+1..t+6 are consecutive 10 Hz frames (0.1 s apart), while the planning steps are sample_interval
-        # frames (0.5 s) apart. sample_interval aligns them, as consecutive 2 Hz key frames do in nuScenes.
-        self.occ_frame_stride = occ_frame_stride
         self.occ_only_total_frames = 7  # NOTE: hardcode, not influenced by planning   
         self.eval_mod = eval_mod     
         self.map_element_class = {'Broken':0, 'Solid':1, 'SolidSolid':2,'Center':3,'TrafficLight':4,'StopSign':5}
@@ -257,7 +253,10 @@ class B2D_E2E_Dataset(Custom3DDataset):
         can_bus[17] = yaw_in_degree
         input_dict['can_bus'] = can_bus
         all_frames = []
-        s = self.occ_frame_stride
+        # The occupancy steps must be sample_interval frames (0.5 s) apart, like the planning steps that the
+        # collision checks compare them with (consecutive 2 Hz key frames in nuScenes). Upstream steps through
+        # consecutive 10 Hz frames here, so step k showed the scene 0.1*k s ahead instead of 0.5*k s.
+        s = self.sample_interval
         for adj_idx in range(index-(self.occ_receptive_field-1)*s,index+self.occ_n_future*s+1,s):
             if adj_idx<0 or adj_idx>=len(self.data_infos):
                 all_frames.append(-1)
