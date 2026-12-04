@@ -50,7 +50,6 @@ NameMapping = {
     "/Game/Carla/Static/Car/4Wheeled/ParkedVehicles/Mini2021/SM_Mini2021_parked.SM_Mini2021_parked": 'car',
     "/Game/Carla/Static/Car/4Wheeled/ParkedVehicles/NissanPatrol2021/SM_NissanPatrol2021_parked.SM_NissanPatrol2021_parked": 'car',
     "/Game/Carla/Static/Car/4Wheeled/ParkedVehicles/TeslaM3/SM_TeslaM3_parked.SM_TeslaM3_parked": 'car',
-    "/Game/Carla/Static/Car/4Wheeled/ParkedVehicles/VolkswagenT2/SM_VolkswagenT2_2021_Parked.SM_VolkswagenT2_2021_Parked": 'car',
     # bus
     # van
     "/Game/Carla/Static/Car/4Wheeled/ParkedVehicles/VolkswagenT2/SM_VolkswagenT2_2021_Parked.SM_VolkswagenT2_2021_Parked": "van",
@@ -83,6 +82,7 @@ NameMapping = {
 
     #=================pedestrian==============
     "walker.pedestrian.0001": 'pedestrian',
+    "walker.pedestrian.0002": 'pedestrian',
     "walker.pedestrian.0003": 'pedestrian',
     "walker.pedestrian.0004": 'pedestrian',
     "walker.pedestrian.0005": 'pedestrian',
@@ -105,10 +105,12 @@ NameMapping = {
     "walker.pedestrian.0032": 'pedestrian',
     "walker.pedestrian.0034": 'pedestrian',
     "walker.pedestrian.0035": 'pedestrian',
+    "walker.pedestrian.0036": 'pedestrian',
     "walker.pedestrian.0041": 'pedestrian',
     "walker.pedestrian.0042": 'pedestrian',
     "walker.pedestrian.0046": 'pedestrian',
     "walker.pedestrian.0047": 'pedestrian',
+    "walker.pedestrian.0049": 'pedestrian',
 
     # ==========================================
     "static.prop.dirtdebris01": 'others',

@@ -259,7 +259,7 @@ class UniadAgent(autonomous_agent.AutonomousAgent):
                 x, y = vars
                 eq1 = (
                     lon * math.cos(x * math.pi / 180)
-                    - (locx * x * 180) / (math.pi * EARTH_RADIUS_EQUA)
+                    - (locx * 180) / (math.pi * EARTH_RADIUS_EQUA)
                     - math.cos(x * math.pi / 180) * y
                 )
                 eq2 = (
