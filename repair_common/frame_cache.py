@@ -225,7 +225,10 @@ class VADFrameCache(FrameCache):
 
 
 class UniADFrameCache(FrameCache):
-    """Cells as in planning_metrics.UniADPlanningMetric.evaluate_coll (UniAD): x is negated first."""
+    """Cells as in planning_metrics.UniADPlanningMetric.evaluate_coll (UniAD): x is negated first.
+    Trajectories are given as the UniAD JSONs store them, with x already negated (uniad_plans):
+    adzoo/uniad/test_utils.py passes them so to evaluate_coll, and the expert then overlaps
+    occupied cells about half as often as with x negated once (288 vs 586 of 10,112 D_sel frames)."""
 
     occ_key = 'seg'
 
@@ -297,13 +300,74 @@ def evaluate_vad_planner(decoder, records, pack_file, device, batch=4096):
     return out_records
 
 
+UNIAD_DECODER_PREFIX = 'planning_head.reg_branch.'
+UNIAD_FLIP = (-1.0, 1.0)   # the predictions and expert trajectories of the UniAD JSONs have x negated
+
+
+def load_uniad_decoder(state_dict, device):
+    """UniAD's planning MLP (planning_head.reg_branch: 256 -> 256 -> 6 steps x 2) with the weights
+    of a checkpoint's state_dict."""
+    import torch.nn as nn
+    dec = nn.Sequential(nn.Linear(256, 256), nn.ReLU(), nn.Linear(256, 12))
+    dec.load_state_dict({k[len(UNIAD_DECODER_PREFIX):]: v for k, v in state_dict.items()
+                         if k.startswith(UNIAD_DECODER_PREFIX)})
+    return dec.to(device).eval()
+
+
+def uniad_plans(decoder_out):
+    """(N, 6, 2) plans from reg_branch outputs (N, 12), as the UniAD JSONs store them: steps
+    cumulated to positions (PlanningHeadSingleMode.forward; its bivariate activation does not
+    change two-dimensional points) and x negated (adzoo/uniad/test_utils.py). Run without the
+    test-time collision optimisation, UniAD plans exactly this."""
+    return torch.cumsum(decoder_out.view(-1, 6, 2), dim=1) * torch.tensor(UNIAD_FLIP, device=decoder_out.device)
+
+
+def evaluate_uniad_planner(decoder, records, pack_file, device, batch=4096):
+    """Open-loop planning metrics of a UniAD planning head on the frames of a vadRule JSON
+    (baseline/convert_uniad_to_vad_metrics.py).
+
+    As evaluate_vad_planner, with UniAD's evaluation: plan_L2_ks is the mean over the first 2k
+    steps of the distance to the expert, weighted by the expert's step mask (ego_fut_masks), and
+    plan_obj_box_col_ks the fraction of those steps at which the ego box hits an occupied cell
+    where the expert's does not (UniADPlanningMetric.evaluate_coll), on frames with fut_valid_flag
+    (0 / -1 for the others). Returns copies of the records with predictions and these metrics
+    replaced; other stored fields (e.g. plan_obj_col_*) are those of the original model."""
+    from mmcv.models.dense_heads.planning_head_plugin import UniADPlanningMetric
+    feats = torch.tensor(np.array([r['ego_features'] for r in records], dtype=np.float32), device=device)
+    with torch.no_grad():
+        plans = torch.cat([uniad_plans(decoder(feats[s:s + batch])) for s in range(0, len(records), batch)])
+
+    valid = [i for i, r in enumerate(records) if r.get('fut_valid_flag')]
+    frames = [{'ego_features': records[i]['ego_features'], 'gt_future_traj': records[i]['ground_truth'],
+               'ego_fut_masks': records[i]['ego_fut_masks'], 'occ_path': records[i]['occ_path'],
+               'occ_pack': pack_file} for i in valid]
+    resolve = lambda p: p if os.path.isabs(p) else os.path.join(REPO_ROOT, p)
+    cache = UniADFrameCache({i: f for i, f in enumerate(frames)}, device, UniADPlanningMetric(), resolve)
+    plan = plans[torch.tensor(valid, device=device, dtype=torch.long)]
+    dist = torch.sqrt((((plan - cache.gt) ** 2) * cache.gt_mask).sum(-1))
+    hit = torch.cat([cache._occupied(plan[s:s + batch], s) for s in range(0, cache.n, batch)]) & ~cache.gt_occupied
+
+    preds = plans.cpu().numpy().tolist()
+    out_records = [dict(r, predictions=[preds[i]], plan_L2_1s=0.0, plan_L2_2s=0.0, plan_L2_3s=0.0,
+                        plan_obj_box_col_1s=-1.0, plan_obj_box_col_2s=-1.0, plan_obj_box_col_3s=-1.0)
+                   for i, r in enumerate(records)]
+    for k in (1, 2, 3):
+        l2 = dist[:, :2 * k].mean(1).tolist()
+        col = hit[:, :2 * k].float().mean(1).tolist()
+        for j, i in enumerate(valid):
+            out_records[i][f'plan_L2_{k}s'] = l2[j]
+            out_records[i][f'plan_obj_box_col_{k}s'] = col[j]
+    return out_records
+
+
 PLAN_METRICS = ('plan_L2_1s', 'plan_L2_2s', 'plan_L2_3s',
                 'plan_obj_box_col_1s', 'plan_obj_box_col_2s', 'plan_obj_box_col_3s')
 
 
 def save_planner_eval(records, output_json, header):
-    """Write the records of evaluate_vad_planner to output_json (test.py's format) and, next to
-    it, a .log with `header` and the means over the frames with a full expert future."""
+    """Write the records of evaluate_vad_planner or evaluate_uniad_planner to output_json (test.py's
+    format) and, next to it, a .log with `header` and the means over the frames with a full expert
+    future."""
     output_json = str(output_json)
     with open(output_json, 'w') as f:
         json.dump(records, f, indent=2)
