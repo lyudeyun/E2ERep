@@ -231,7 +231,9 @@ class ArachnePyTorch(ArachneBase):
                     cmd = cache.cmd[s:e]
                     l2_parts.append(self._compute_l2_error_gpu(pred, cache.gt[s:e], cmd, time_horizon=time_horizon,
                                                                gt_mask=cache.gt_mask[s:e]))
-                    pred_abs = self._pred_traj_to_abs_gpu(raw, cmd)[:, :6, :2]
+                    # x negated, as the plans and expert trajectories of the JSON (frame_cache.uniad_plans);
+                    # the collision check expects that convention
+                    pred_abs = self._pred_traj_to_abs_gpu(raw, cmd)[:, :6, :2] * cache.flip
                     col_parts.append(cache.collision(pred_abs, s, n_steps))
             l2 = torch.cat(l2_parts).double().cpu().numpy()
             col = torch.cat(col_parts).cpu().numpy()
