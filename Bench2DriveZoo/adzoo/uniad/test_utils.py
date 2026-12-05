@@ -331,8 +331,9 @@ def custom_multi_gpu_test(model, data_loader, tmpdir=None, gpu_collect=False, co
                     if isinstance(info, dict):
                         try:
                             # Check if required fields exist
-                            if all(key in info for key in ['ego_translation', 'ego_accel', 'ego_rotation_rate', 'ego_size', 'steer']):
-                                ego_translation = np.asarray(info['ego_translation'], dtype=np.float32).reshape(-1)
+                            if all(key in info for key in ['ego_vel', 'ego_accel', 'ego_rotation_rate', 'ego_size', 'steer']):
+                                # same layout as B2D_vad_dataset (velocity in slots 0-1 and 7, as fixed upstream in 0.0.4)
+                                ego_vel = np.asarray(info['ego_vel'], dtype=np.float32).reshape(-1)
                                 ego_accel = np.asarray(info['ego_accel'], dtype=np.float32).reshape(-1)
                                 if ego_accel.shape[0] < 4:
                                     ego_accel = np.pad(ego_accel, (0, 4 - ego_accel.shape[0]), mode='constant')
@@ -340,13 +341,12 @@ def custom_multi_gpu_test(model, data_loader, tmpdir=None, gpu_collect=False, co
                                 ego_size = np.asarray(info['ego_size'], dtype=np.float32).reshape(-1)
                                 steer = float(info['steer'] or 0.0)
                                 ego_lcf_feat = np.zeros(9, dtype=np.float32)
-                                ego_lcf_feat[0:2] = ego_translation[0:2] if ego_translation.shape[0] >= 2 else 0.0
+                                ego_lcf_feat[0:2] = ego_vel[0:2] if ego_vel.shape[0] >= 2 else 0.0
                                 ego_lcf_feat[2:4] = ego_accel[2:4]
                                 ego_lcf_feat[4] = float(ego_rotation_rate[-1]) if ego_rotation_rate.shape[0] > 0 else 0.0
                                 ego_lcf_feat[5] = float(ego_size[1]) if ego_size.shape[0] > 1 else 0.0
                                 ego_lcf_feat[6] = float(ego_size[0]) if ego_size.shape[0] > 0 else 0.0
-                                ego_lcf_feat[7] = float(np.sqrt((ego_translation[0] if ego_translation.shape[0] > 0 else 0.0) ** 2 +
-                                                                (ego_translation[1] if ego_translation.shape[0] > 1 else 0.0) ** 2))
+                                ego_lcf_feat[7] = float(ego_vel[0]) if ego_vel.shape[0] > 0 else 0.0
                                 ego_lcf_feat[8] = float(steer)
                                 ego_lcf_feat = ego_lcf_feat.tolist()
                         except Exception:
