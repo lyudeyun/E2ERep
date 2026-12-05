@@ -3,6 +3,7 @@
 This repository contains the artifact for our paper "On the Effectiveness of Open-Loop DNN Repair in End-to-End Autonomous Driving Systems", accepted at ISSRE 2026.
 
 ## News
+  - [2026/12/05] **We now run UniAD without its test-time collision optimisation** (`use_col_optim=False`), in open loop and closed loop. This post-processing step moves the planned trajectory away from the occupancy predicted by UniAD, but its occupancy head was trained on the misaligned labels above. On the Bench2Drive val clips it adds collisions (660 vs 625 colliding frames out of 11,306) and slightly increases the L2 error. It also lies outside the network, so repairing the planning head cannot change it. The UniAD results in our paper used it.
   - [2026/12/04] We found that **UniAD's occupancy labels in Bench2DriveZoo are misaligned with its planning steps** (0.1 s vs 0.5 s apart) and reported it in an [issue](https://github.com/Thinklab-SJTU/Bench2Drive/issues/241). It is fixed in this repository. **The UniAD collision results in our paper were computed with the misaligned labels**; the VAD results are not affected.
   - [2026/12/04] We port the bug fixes of [Bench2DriveZoo v0.0.4](https://github.com/Thinklab-SJTU/Bench2DriveZoo/tree/uniad/vad-0.0.4) and keep the v0.0.3 checkpoints, data and routes. The open-loop results and the VAD closed-loop results **do not change**.
   - [2026/07/13] Our paper is accepted at ISSRE 2026.

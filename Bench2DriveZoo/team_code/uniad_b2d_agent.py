@@ -53,6 +53,8 @@ class UniadAgent(autonomous_agent.AutonomousAgent):
         self.wall_start = time.time()
         self.initialized = False
         cfg = Config.fromfile(self.config_path)
+        # no test-time collision optimisation, as in E2ERep's open-loop runs (scripts/run_experiment.py)
+        cfg.model['planning_head']['use_col_optim'] = False
         cfg.model['motion_head']['anchor_info_path'] = os.path.join('Bench2DriveZoo',cfg.model['motion_head']['anchor_info_path'])
         if hasattr(cfg, 'plugin'):
             if cfg.plugin:

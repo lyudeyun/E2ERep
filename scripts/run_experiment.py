@@ -175,6 +175,9 @@ def generate_experiment_name(model_name, rep_method, search_algo, search_algo_pa
 
 
 UNIAD_BASELINE_WORKERS = 4
+# UniAD runs without its test-time collision optimisation (README, News 2026/12/05): the optimiser relies on the
+# occupancy head, trained on occupancy labels misaligned in time (Bench2Drive#241), and adds collisions on val.
+UNIAD_NO_COL_OPTIM = "model.planning_head.use_col_optim=False"
 
 
 def shared_baseline_json(model_name, model_type, dataset, repo_root):
@@ -264,7 +267,7 @@ def generate_baseline_json(model_name, model_type, repair_dataset, base_dir, rep
             "--launcher", "pytorch",
             # 4 loader workers instead of the config's 32: each spawned worker receives a copy of the
             # dataset, and 32 copies of a 10k+-frame dataset exceed the host RAM
-            "--cfg-options", f"{cfg_options} data.workers_per_gpu={UNIAD_BASELINE_WORKERS}",
+            "--cfg-options", f"{cfg_options} {UNIAD_NO_COL_OPTIM} data.workers_per_gpu={UNIAD_BASELINE_WORKERS}",
             # no --eval bbox: the baseline needs only the collected frames, not the detection metrics
             # empty --out: no output/results.pkl (its default; ~3 GB of full outputs that nothing reads)
             "--out", "''",
@@ -508,7 +511,7 @@ def run_evaluation(model_name, model_type, repaired_model, eval_dataset, exp_dir
             str(model_paths['config']),
             str(repaired_model),
             "--launcher", "pytorch",
-            "--cfg-options", cfg_options,
+            "--cfg-options", f"{cfg_options} {UNIAD_NO_COL_OPTIM}",
             "--eval", "bbox",
             "--eval-options", f"jsonfile_prefix={tmp_eval_dir}",
             "--collect-data",
