@@ -15,6 +15,38 @@ from mmcv.utils import track_iter_progress, mkdir_or_exist
 import tempfile
 from .nuscenes_styled_eval_utils import DetectionMetrics, EvalBoxes, DetectionBox,center_distance,accumulate,DetectionMetricDataList,calc_ap, calc_tp, quaternion_yaw
 import json
+import os
+
+
+class B2DTownMaps:
+    """The map of each town, read on first use from its arrays in <map_file without .pkl>_by_town/<Town>/
+    (written by prepare_B2D.py --split_map). The arrays are memory-mapped, so the loader workers share them
+    instead of each holding a copy of the 6 GB b2d_map_infos.pkl. Lane i has the points
+    lane_points[lane_offsets[i]:lane_offsets[i + 1]], and likewise for lane_sample_points and the
+    trigger volumes."""
+
+    def __init__(self, map_file):
+        self.dir = osp.splitext(map_file)[0] + '_by_town'
+        self._towns = {}
+
+    def __getstate__(self):          # the workers open the maps themselves
+        return {'dir': self.dir, '_towns': {}}
+
+    def __getitem__(self, town):
+        if town not in self._towns:
+            d = osp.join(self.dir, town)
+            if not osp.isdir(d):
+                raise FileNotFoundError(f'{d} not found; run "python prepare_B2D.py --split_map" in mmcv/datasets')
+            self._towns[town] = {f[:-4]: np.load(osp.join(d, f), mmap_mode='r')
+                                 for f in os.listdir(d) if f.endswith('.npy')}
+        return self._towns[town]
+
+    def lanes_near(self, town, xy, max_distance):
+        """Indices of the lanes with a sample point closer than max_distance to xy, in increasing order."""
+        m = self[town]
+        dist = np.linalg.norm(m['lane_sample_points'][:, 0:2] - xy, axis=-1)
+        return np.nonzero(np.minimum.reduceat(dist, m['lane_sample_offsets'][:-1]) < max_distance)[0]
+
 
 @DATASETS.register_module()
 class B2D_Dataset(Custom3DDataset):

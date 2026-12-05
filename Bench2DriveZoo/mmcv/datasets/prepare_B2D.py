@@ -191,8 +191,40 @@ def gengrate_map(map_root):
     split_map_infos_by_town(map_infos=map_infos)
 
 
+def save_town_arrays(town_info, dest):
+    """Write one town's map as the arrays that B2D_dataset.B2DTownMaps memory-maps, into the folder dest:
+    the points of all lanes (trigger volumes) stacked, with offsets: lane i is lane_points[lane_offsets[i]:
+    lane_offsets[i + 1]]. Lossless (same float64 values); checked against town_info before returning."""
+    def stack(arrays):
+        offsets = np.cumsum([0] + [len(a) for a in arrays]).astype(np.int64)
+        return (np.concatenate(arrays).astype(np.float64) if arrays else np.zeros((0, 3))), offsets
+    arrays = {}
+    arrays['lane_points'], arrays['lane_offsets'] = stack(town_info['lane_points'])
+    arrays['lane_sample_points'], arrays['lane_sample_offsets'] = stack(town_info['lane_sample_points'])
+    arrays['lane_types'] = np.array(town_info['lane_types'], dtype=str)
+    arrays['trigger_volumes_points'], arrays['trigger_offsets'] = stack(town_info['trigger_volumes_points'])
+    arrays['trigger_volumes_sample_points'] = np.array(town_info['trigger_volumes_sample_points'], dtype=np.float64).reshape(-1, 3)
+    arrays['trigger_volumes_types'] = np.array(town_info['trigger_volumes_types'], dtype=str)
+    assert (np.diff(arrays['lane_sample_offsets']) > 0).all(), 'every lane needs a sample point (lanes_near)'
+    tmp = dest + '.tmp'
+    os.makedirs(tmp, exist_ok=True)
+    for k, v in arrays.items():
+        np.save(join(tmp, k + '.npy'), v)
+    for key, off in (('lane_points', 'lane_offsets'), ('lane_sample_points', 'lane_sample_offsets'),
+                     ('trigger_volumes_points', 'trigger_offsets')):
+        a, o = arrays[key], arrays[off]
+        assert all(np.array_equal(a[o[i]:o[i + 1]], x) for i, x in enumerate(town_info[key])), key
+    assert list(arrays['lane_types']) == list(town_info['lane_types'])
+    assert list(arrays['trigger_volumes_types']) == list(town_info['trigger_volumes_types'])
+    if os.path.isdir(dest):
+        import shutil
+        shutil.rmtree(dest)
+    os.replace(tmp, dest)
+
+
 def split_map_infos_by_town(map_pkl=None, out_dir=None, map_infos=None):
-    """Dump ``OUT_DIR/b2d_map_infos_by_town/{Town}.pkl``. If ``map_infos`` is None, load the combined pkl."""
+    """Dump ``OUT_DIR/b2d_map_infos_by_town/{Town}.pkl`` (open-loop BEV viz) and ``{Town}/`` (the arrays the
+    B2D datasets read, save_town_arrays). If ``map_infos`` is None, load the combined pkl."""
     print('splitting map by town for faster open-loop BEV viz...')
     if map_infos is None:
         src = map_pkl or join(OUT_DIR, 'b2d_map_infos.pkl')
@@ -213,6 +245,7 @@ def split_map_infos_by_town(map_pkl=None, out_dir=None, map_infos=None):
         with open(tmp_path, 'wb') as f:
             pickle.dump({town_name: town_info}, f)
         os.replace(tmp_path, out_path)
+        save_town_arrays(town_info, join(dest_dir, town_name))
         n_lanes = len(town_info.get('lane_points', []))
         size_mib = os.path.getsize(out_path) / 1024.0 / 1024.0
         print('  wrote {}  lanes={}  ({:.1f} MiB)'.format(out_path, n_lanes, size_mib))

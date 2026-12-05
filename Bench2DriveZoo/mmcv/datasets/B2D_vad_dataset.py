@@ -18,6 +18,7 @@ from mmcv.fileio.io import load, dump
 from mmcv.utils import track_iter_progress, mkdir_or_exist
 from mmcv.datasets.pipelines import to_tensor
 from .custom_3d import Custom3DDataset
+from .B2D_dataset import B2DTownMaps
 from .pipelines import Compose
 from mmcv.datasets.map_utils.struct import LiDARInstanceLines
 from shapely.geometry import LineString
@@ -60,8 +61,7 @@ class B2D_VAD_Dataset(Custom3DDataset):
         self.map_eval_use_same_gt_sample_num_flag = True
         self.map_ann_file = 'data/infos/map_gt.pkl'
         self.eval_cfg  = eval_cfg
-        with open(self.map_file,'rb') as f: 
-            self.map_infos = pickle.load(f)
+        self.map_infos = B2DTownMaps(self.map_file)
 
     def invert_pose(self, pose):
         inv_pose = np.eye(4)
@@ -251,28 +251,20 @@ class B2D_VAD_Dataset(Custom3DDataset):
         ann_info = self.data_infos[index]
         town_name = ann_info['town_name']
         map_info = self.map_infos[town_name]
-        lane_points = map_info['lane_points']
-        lane_sample_points = map_info['lane_sample_points']
+        lane_points, lane_offsets = map_info['lane_points'], map_info['lane_offsets']
         lane_types = map_info['lane_types']
-        trigger_volumes_points = map_info['trigger_volumes_points']
-        trigger_volumes_sample_points = map_info['trigger_volumes_sample_points']
+        trigger_volumes_points, trigger_offsets = map_info['trigger_volumes_points'], map_info['trigger_offsets']
         trigger_volumes_types = map_info['trigger_volumes_types']
         world2lidar = np.array(ann_info['sensors']['LIDAR_TOP']['world2lidar'])
         ego_xy = np.linalg.inv(world2lidar)[0:2,3]
         max_distance = 50
-        chosed_idx = []
-
-        for idx in range(len(lane_sample_points)):
-            single_sample_points = lane_sample_points[idx]
-            distance = np.linalg.norm((single_sample_points[:,0:2]-ego_xy),axis=-1)
-            if np.min(distance) < max_distance:
-                chosed_idx.append(idx)
+        chosed_idx = self.map_infos.lanes_near(town_name, ego_xy, max_distance)
 
         polylines = []
         for idx in chosed_idx:
             if not lane_types[idx] in self.map_element_class.keys():
                 continue
-            points = lane_points[idx]
+            points = lane_points[lane_offsets[idx]:lane_offsets[idx + 1]]
             points = np.concatenate([points,np.ones((points.shape[0],1))],axis=-1)
             points_in_lidar = (world2lidar @ points.T).T
             mask = (points_in_lidar[:,0]>self.point_cloud_range[0]) & (points_in_lidar[:,0]<self.point_cloud_range[3]) & (points_in_lidar[:,1]>self.point_cloud_range[1]) & (points_in_lidar[:,1]<self.point_cloud_range[4])
@@ -282,10 +274,10 @@ class B2D_VAD_Dataset(Custom3DDataset):
                 gt_label =  self.map_element_class[lane_types[idx]]
                 gt_labels.append(gt_label)
 
-        for idx in range(len(trigger_volumes_points)):
+        for idx in range(len(trigger_volumes_types)):
             if not trigger_volumes_types[idx] in self.map_element_class.keys():
                 continue
-            points = trigger_volumes_points[idx]
+            points = trigger_volumes_points[trigger_offsets[idx]:trigger_offsets[idx + 1]]
             points = np.concatenate([points,np.ones((points.shape[0],1))],axis=-1)
             points_in_lidar = (world2lidar @ points.T).T
             mask = (points_in_lidar[:,0]>self.point_cloud_range[0]) & (points_in_lidar[:,0]<self.point_cloud_range[3]) & (points_in_lidar[:,1]>self.point_cloud_range[1]) & (points_in_lidar[:,1]<self.point_cloud_range[4])

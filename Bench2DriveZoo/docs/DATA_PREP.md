@@ -36,6 +36,7 @@ python prepare_B2D.py --workers 16   # workers used to prepare data
 ```
 
 The command will generate `b2d_infos_train.pkl`, `b2d_infos_val.pkl`, `b2d_map_infos.pkl` under `data/infos`.
+It also splits the map by town into `data/infos/b2d_map_infos_by_town/`, which the datasets read: one folder of arrays per town, memory-mapped on first use, so the data loader workers share one copy instead of each loading the 6 GB `b2d_map_infos.pkl`. If you already have `b2d_map_infos.pkl`, run only `python prepare_B2D.py --split_map`.
 
 *Note: This command will be by default use all routes except those in data/splits/bench2drive_base_train_val_split.json as the training set.  It will take about 1 hour to generate all the data with 16 workers for Base set (1000 clips).*
 
@@ -70,7 +71,8 @@ After installing and data preparing, the structure of our code will be as follow
     │   ├── infos/
     │   │   ├── b2d_infos_train.pkl
     │   │   ├── b2d_infos_val.pkl
-    |   |   └── b2d_map_infos.pkl
+    |   |   ├── b2d_map_infos.pkl
+    |   |   └── b2d_map_infos_by_town/                 # per-town map arrays read by the datasets
     |   ├── others
     |   |       └── b2d_motion_anchor_infos_mode6.pkl      # motion anchors for UniAD
     |   └── splits

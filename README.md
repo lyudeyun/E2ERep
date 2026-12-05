@@ -168,6 +168,10 @@ In the steps below, lines marked **(A)** and **(B)** apply only to the correspon
     |-- others/b2d_motion_anchor_infos_mode6.pkl
     `-- splits/bench2drive_base_train_val_split.json
     ```
+    Then split the map by town once; the datasets read the per-town arrays it writes to `infos/b2d_map_infos_by_town/`:
+    ```bash
+    cd Bench2DriveZoo/mmcv/datasets && python prepare_B2D.py --split_map && cd -
+    ```
     See [`README_B2D.md`](./README_B2D.md) and [`Bench2DriveZoo/README.md`](./Bench2DriveZoo/README.md) for the download links and preparation scripts.
 * **Step 10: Install CARLA for closed-loop evaluation:**
     ```bash
