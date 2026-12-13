@@ -293,12 +293,22 @@ def main():
     parser.add_argument('--fitness-type', type=str, default='discrete',
                        choices=['discrete', 'continuous', 'continuous2'])
     parser.add_argument('--time-horizon', type=int, choices=[1, 2, 3], default=3)
+    parser.add_argument('--localized-weights', default=None,
+                        help='a localized_weights.json: repair these weights instead of localising them '
+                             '(e.g. the random weights of RGR, for RandomRep)')
+    parser.add_argument('--seed', type=int, default=None,
+                        help='seed of random, numpy and torch (search, sampling); none = unseeded')
     parser.add_argument(
         '--use-cached-eval',
         action='store_true',
         help='Use cached JSON/occ evaluation for fitness (default: on).'
     )
     args = parser.parse_args()
+    if args.seed is not None:                     # search and sampling (np.random), torch, random
+        import random
+        random.seed(args.seed)
+        np.random.seed(args.seed)
+        torch.manual_seed(args.seed)
     # Default to True (cached eval is on by default)
     # If user doesn't specify --use-cached-eval, it will be False from store_true,
     # so we set it to True as default
@@ -485,13 +495,28 @@ def main():
 
     # Localize
     use_changed_unchanged = (args.rep_method == 'Arachne_v2')
-    if use_changed_unchanged:
+    real_name = dict(zip(wrapper.layer_names, wrapper.target_layer_names))
+    if args.localized_weights:
+        # given weights: no fault localisation; Arachne's (layer, input, output) from weight[out=i, in=j]
+        given = json.load(open(args.localized_weights))
+        wrapper_name = {real: w for w, real in real_name.items()}
+        weights = [(wrapper_name[w['layer']], int(w['j']), int(w['i'])) for w in given['weights']]
+        wrapper.to(arachne.device)
+        print(f"Using the {len(weights)} given weights of {args.localized_weights} ({given.get('rep_method')})")
+    elif use_changed_unchanged:
         weights = arachne.localize(
             wrapper, input_neg, input_pos=input_pos,
             output_dir=output_dir, use_changed_unchanged=True
         )
     else:
         weights = arachne.localize(wrapper, input_neg, output_dir=output_dir)
+    # Save the localized weights with their real layer names (used by the gradient-based techniques).
+    # Arachne indexes a weight as (input, output); i, j here index the PyTorch weight[out, in].
+    with open(output_dir / 'localized_weights.json', 'w') as f:
+        json.dump({'rep_method': f'given: {args.localized_weights}' if args.localized_weights else args.rep_method,
+                   'seed': args.seed, 'repair_json': str(args.json),
+                   'weights': [{'layer': real_name[w[0]], 'i': int(w[2]), 'j': int(w[1])} for w in weights]},
+                  f, indent=1)
 
     # Build frame data for cached open-loop evaluation
     frame_data_dict = None

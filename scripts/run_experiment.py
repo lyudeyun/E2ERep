@@ -41,7 +41,7 @@ def parse_fitness_choice(value):
     """
     Map paper abbreviations or legacy CLI tokens to internal fitness keys.
 
-    Paper: CA -> discrete, ER -> continuous, ERC -> continuous2.
+    Paper: CA -> discrete, ER -> continuous, ERC -> continuous2; VAD -> vad (VAD's planning loss).
     Legacy: discrete, continuous, continuous2, all (unchanged).
     """
     key = str(value).strip().lower()
@@ -52,12 +52,13 @@ def parse_fitness_choice(value):
         'discrete': 'discrete',
         'continuous': 'continuous',
         'continuous2': 'continuous2',
+        'vad': 'vad',
         'all': 'all',
     }
     if key not in aliases:
         raise argparse.ArgumentTypeError(
             f"invalid fitness {value!r}; expected CA|ER|ERC "
-            f"or discrete|continuous|continuous2|all"
+            f"or VAD or discrete|continuous|continuous2|all"
         )
     return aliases[key]
 
@@ -149,6 +150,8 @@ def generate_experiment_name(model_name, rep_method, search_algo, search_algo_pa
         fitness_str = 'CONT'
     elif fitness == 'continuous2':
         fitness_str = 'CONT2'
+    elif fitness == 'vad':
+        fitness_str = 'VADLOSS'
     else:
         fitness_str = 'DISC'
     if keep:
@@ -929,7 +932,7 @@ def main():
         help=(
             'Fitness / objective (paper vs legacy alias): '
             'CA or discrete (count-based); ER or continuous (total L2); '
-            'ERC or continuous2 (L2 + collision penalty); '
+            'ERC or continuous2 (L2 + collision penalty); VAD (VAD\'s planning loss, VAD only); '
             'all (run CA, ER, ERC sequentially). '
             'Matching is case-insensitive for CA/ER/ERC.'
         ),
@@ -952,7 +955,7 @@ def main():
     # Repair parameters
     parser.add_argument('--repair-alpha', type=float, default=0.5)
     parser.add_argument('--repair-localized-weights', nargs='+', default=None,
-                        help="localized_weights.json files to repair instead of localising (VAD; run k uses "
+                        help="localized_weights.json files to repair instead of localising (run k uses "
                              "the k-th in natural order, e.g. RGR's random weights for RandomRep)")
     parser.add_argument('--repair-seed', type=int, default=None,
                         help='seed of run 1 of the repair; run k uses seed + k - 1 (none = unseeded)')
