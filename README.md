@@ -311,18 +311,18 @@ For VAD-base, use the same command with `--model-type VAD`, `--model-name VAD_ba
     ln -sf ../Bench2DriveZoo/team_code/* ./team_code/
     ```
 
-* **Faster agents (GPU pre-processing):** [`vad_b2d_agent_gpu.py`](./Bench2DriveZoo/team_code/vad_b2d_agent_gpu.py) and [`uniad_b2d_agent_gpu.py`](./Bench2DriveZoo/team_code/uniad_b2d_agent_gpu.py) in `Bench2DriveZoo/team_code/` are faster versions of `vad_b2d_agent.py` and `uniad_b2d_agent.py` (whose driving stays unchanged), with the same camera resolution. They share [`gpu_preproc.py`](./Bench2DriveZoo/team_code/gpu_preproc.py): each camera image is processed as soon as CARLA sends it (the cameras arrive about 8 ms apart), and the image pre-processing runs on the GPU, with the per-tick constants (mean, 1/std, resize indices and weights) prepared once.
+* **Faster agents (GPU pre-processing):** [`vad_b2d_agent_gpu.py`](./Bench2DriveZoo/team_code/vad_b2d_agent_gpu.py) and [`uniad_b2d_agent_gpu.py`](./Bench2DriveZoo/team_code/uniad_b2d_agent_gpu.py) in `Bench2DriveZoo/team_code/` are faster versions of `vad_b2d_agent.py` and `uniad_b2d_agent.py` (whose driving stays unchanged), with the same camera resolution. They share [`gpu_preproc.py`](./Bench2DriveZoo/team_code/gpu_preproc.py): each camera image is processed as soon as CARLA sends it (the cameras arrive about 8 ms apart), and the image pre-processing runs on the GPU, with the per-tick constants (mean, 1/std, resize indices and weights) prepared once. The UniAD agent also speeds up the inference: the tracker checks its queries on the CPU instead of waiting for the GPU at every condition, and the map masks and (without the collision optimisation) the occupancy, which the planned trajectory does not depend on, are not computed.
 
     | Agent | Select with | Outputs vs. the original agent |
     |---|---|---|
     | `vad_b2d_agent_gpu.py` | `AGENT_IMPL=gpu` in the VAD closed-loop batch script (`--version normal` only) | the GPU resize is not bit-identical to cv2: planned waypoints differ by up to ~1.5 cm |
-    | `uniad_b2d_agent_gpu.py` | `TEAM_AGENT=Bench2DriveZoo/team_code/uniad_b2d_agent_gpu.py` at the top of the UniAD evaluation scripts | identical (the UniAD pipeline has no resize) |
+    | `uniad_b2d_agent_gpu.py` | `TEAM_AGENT=Bench2DriveZoo/team_code/uniad_b2d_agent_gpu.py` at the top of the UniAD evaluation scripts | identical (the UniAD pipeline has no resize; the planned trajectories are bit-identical) |
 
     ```bash
     AGENT_IMPL=gpu bash leaderboard/scripts/batch_closed_loop_eval_vad_based_on_best_open_loop_setting.sh ...
     ```
 
-    For VAD on a Town12 route of Bench2Drive220 (one instance, RTX PRO 6000) one tick takes about 210 ms instead of 442 ms; the rest is mostly VAD inference (~100 ms) and the rendering of the six cameras (~50 ms).
+    For VAD on a Town12 route of Bench2Drive220 (one instance, RTX PRO 6000) one tick takes about 210 ms instead of 442 ms; the rest is mostly VAD inference (~100 ms) and the rendering of the six cameras (~50 ms). For UniAD next to four running CARLA instances on the same GPU, one inference takes 0.52 s instead of 2.83 s; the gain is smaller when the GPU is less busy.
 
 * **Saved images:** with `SAVE_PATH` set, the VAD and UniAD agents save the camera images and the BEV every 10 ticks as JPEG (quality 85; about 5x smaller than PNG). `SAVE_IMAGES` chooses the views: `all` (default: six cameras and BEV), `front` (front camera only) or `0` (no images); the per-frame `meta/` JSON is always saved. Images do not affect driving.
 
