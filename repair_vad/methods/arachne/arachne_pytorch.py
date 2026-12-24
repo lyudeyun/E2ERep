@@ -141,6 +141,9 @@ class ArachnePyTorch(ArachneBase):
         discrete:    fitness = -(N_pos - N_neg - 0.5 * N_mid - 10 * N_col)
         continuous:  fitness = sum of L2 errors
         continuous2: fitness = sum of L2 errors + 10 * N_col
+        vad:         fitness = sum over the frames of VAD's planning loss (imitation, collision, boundary,
+                     direction; trel/repair/losses.py), i.e. N x the loss L_VAD of the gradient techniques;
+                     needs the plan context pack of the JSON (set_options(plan_ctx_json=...))
 
         N_col counts frames whose plan collides (within the time horizon) at a step where
         the expert does not; the other frames are positive (L2 < threshold_good), middle
@@ -155,7 +158,7 @@ class ArachnePyTorch(ArachneBase):
         original model), L2 is taken from the JSON where available and the method
         returns (fitness, frame_counts).
         """
-        if fitness_type not in ('discrete', 'continuous', 'continuous2'):
+        if fitness_type not in ('discrete', 'continuous', 'continuous2', 'vad'):
             raise ValueError(f"Unknown fitness_type: {fitness_type}")
         repaired_layers.eval()
         device = next(repaired_layers.parameters()).device if hasattr(repaired_layers, 'parameters') \
@@ -237,6 +240,8 @@ class ArachnePyTorch(ArachneBase):
             fitness = discrete(n_pos, n_mid, n_neg, n_col)
         elif fitness_type == 'continuous':
             fitness = float('inf') if valid_frame_count == 0 else total_l2_error
+        elif fitness_type == 'vad':
+            fitness = self._vad_fitness(repaired_layers, cache, frame_data_dict, device)
         else:
             fitness = float('inf') if valid_frame_count == 0 else total_l2_error + 10.0 * n_col
         if self.keep:
@@ -277,6 +282,26 @@ class ArachnePyTorch(ArachneBase):
                 col_parts.append(cache.collision(pred_abs, s, n_steps))
                 plan_parts.append(pred_abs)
         return torch.cat(l2_parts), torch.cat(col_parts), torch.cat(plan_parts)
+
+    def _vad_fitness(self, layers, cache, frame_data_dict, device):
+        """Sum over the frames of VAD's planning loss of the decoder `layers` (fitness vad); the plan
+        context of the frames is attached to the cache once (trel/repair/cache.py)."""
+        from trel.repair.cache import attach_plan_ctx
+        from trel.repair.losses import vad_plan_terms
+        if getattr(cache, 'ctx_agents', None) is None:
+            if not self.plan_ctx_json:
+                raise ValueError('fitness vad needs set_options(plan_ctx_json=<the repair JSON>)')
+            attach_plan_ctx(cache, list(frame_data_dict.keys()), self.plan_ctx_json)
+        batch_size = self._eval_batch_size(device)
+        total = torch.zeros((), dtype=torch.float64, device=device)
+        with torch.no_grad():
+            for s in range(0, cache.n, batch_size):
+                idx = torch.arange(s, min(s + batch_size, cache.n), device=device)
+                pred = layers(cache.feats[idx])
+                if pred.dim() == 1:
+                    pred = pred.unsqueeze(0)
+                total += sum(v.double().sum() for v in vad_plan_terms(pred, cache, idx).values())
+        return float(total)
 
     def _keep_reference_plans(self, cache, device, time_horizon, n_steps):
         """Plans of the original decoder (keep_reference) and its positive frames, as in the gradient

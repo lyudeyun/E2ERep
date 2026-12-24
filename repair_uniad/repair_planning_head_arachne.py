@@ -34,6 +34,7 @@ if arachne_path not in sys.path:
 from arachne_pytorch import ArachnePyTorch, build_frame_data_dict
 from repair_common.arachne_base import extract_frame_identifiers
 from repair_common.ckpt_patch import save_repaired
+from repair_common.frame_cache import UNIAD_FLIP
 
 def get_delta_traj(gt_traj):
     """Convert absolute trajectory [T, 2] to delta trajectory [T, 2]."""
@@ -204,7 +205,9 @@ def extract_features(model, data_infos, threshold_good, threshold_bad,
             ego_features = torch.tensor(info['ego_features'], dtype=torch.float32)
             processed_frames += 1
             pred_traj = predict_traj_from_features(model, ego_features)
-            gt_traj = torch.tensor(info['ground_truth'], dtype=torch.float32)
+            # the JSON negates x; back to the frame of the planning head, for the classification and for the
+            # delta targets of the gradient loss
+            gt_traj = torch.tensor(info['ground_truth'], dtype=torch.float32) * torch.tensor(UNIAD_FLIP)
             min_len = min(num_timesteps, int(pred_traj.shape[0]), int(gt_traj.shape[0]))
             l2_error = torch.norm(pred_traj[:min_len] - gt_traj[:min_len], dim=1).mean().item()
 
@@ -291,7 +294,8 @@ def main():
                         help='Also save the full repaired checkpoint (default: only a lossless patch)')
     parser.add_argument('--num-weights-to-repair', type=int, default=None)
     parser.add_argument('--fitness-type', type=str, default='discrete',
-                       choices=['discrete', 'continuous', 'continuous2'])
+                       choices=['discrete', 'continuous', 'continuous2', 'uniad'],
+                       help="uniad: the sum of UniAD's planning loss over the frames (needs <json>.planctx.npz)")
     parser.add_argument('--time-horizon', type=int, choices=[1, 2, 3], default=3)
     parser.add_argument('--localized-weights', default=None,
                         help='a localized_weights.json: repair these weights instead of localising them '
@@ -488,6 +492,7 @@ def main():
         optimization_algorithm=args.search_algo,
         pred_traj_is_delta=True,
         apply_bivariate_activation=True,
+        plan_ctx_json=str(args.json) if args.fitness_type == 'uniad' else None,
     )
 
     output_dir = Path(args.output_dir)

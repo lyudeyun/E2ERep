@@ -423,9 +423,10 @@ def main():
     parser.add_argument('--num-weights-to-repair', type=int, default=None,
                        help='Target number of weights to repair (uses multi-layer Pareto if needed)')
     parser.add_argument('--fitness-type', type=str, default='discrete',
-                       choices=['discrete', 'continuous', 'continuous2'],
+                       choices=['discrete', 'continuous', 'continuous2', 'vad'],
                        help='Fitness function type: discrete (weighted frame counts), continuous (total L2 error), '
-                            'or continuous2 (total L2 + collision penalty)')
+                            'continuous2 (total L2 + collision penalty), or vad (sum of VAD\'s planning loss over '
+                            'the frames; needs the plan context pack <json>.planctx.npz)')
     parser.add_argument('--localized-weights', default=None,
                         help='a localized_weights.json: repair these weights instead of localising them '
                              '(e.g. the random weights of RGR, for RandomRep)')
@@ -731,6 +732,8 @@ def main():
         early_stop_patience=args.early_stop_patience,
         optimization_algorithm=args.search_algo,  # Set search algorithm (PSO or DE)
     )
+    if args.fitness_type == 'vad':
+        arachne.set_options(plan_ctx_json=str(args.json))
     if args.keep:
         import copy
         arachne.set_options(keep=(args.keep, copy.deepcopy(wrapper).eval()))
@@ -873,6 +876,11 @@ def main():
         print(f"Fitness type: CONTINUOUS2 (minimize total L2 error + lambda * N_col)")
         print(f"Using ALL {total_valid_frames} valid frames for optimization")
         print(f"  Formula: total_L2 + lambda * collision_count")
+        print(f"  (Positive/negative frames are only used for localization, not optimization)")
+    elif args.fitness_type == 'vad':
+        total_valid_frames = len(frame_data_dict) if frame_data_dict else 0
+        print(f"Fitness type: VAD (minimize the sum of VAD's planning loss over the frames)")
+        print(f"Using ALL {total_valid_frames} valid frames for optimization")
         print(f"  (Positive/negative frames are only used for localization, not optimization)")
     else:
         # For discrete fitness, PSO uses ALL frames but evaluates them differently

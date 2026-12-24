@@ -388,6 +388,35 @@ class VAD(MVXTwoStageDetector):
 
         return new_prev_bev, bbox_list
 
+    @torch.no_grad()
+    def plan_loss_context(self, outs, i):
+        """The perception outputs of sample i that VAD's planning constraints use in training
+        (VADHead.loss_planning on the last decoder layer), filtered as the constraints filter them:
+          agents (A, 14): vehicles (best class among 0-4) with score >= loss_plan_col.agent_thresh:
+                          position (2, m) and the offsets of the best motion mode (fut_ts x 2)
+          bound  (Lb, P, 2): map vectors with lane-boundary score >= loss_plan_bound.map_thresh, in m
+          div    (Ld, P, 2): map vectors with lane-divider score >= loss_plan_dir.map_thresh, in m
+        The constraints set every other agent and vector to 1e6, which never contributes, so
+        padding these with 1e6 gives the training losses exactly. All of it is computed before the
+        planning MLP (ego_fut_decoder), so a repair of that MLP leaves it unchanged."""
+        head = self.pts_bbox_head
+        col, bnd, dr = head.loss_plan_col, head.loss_plan_bound, head.loss_plan_dir
+        score, cls = outs['all_cls_scores'][-1][i].sigmoid().max(-1)
+        keep = (score >= col.agent_thresh) & (cls <= 4)
+        traj = outs['all_traj_preds'][-1][i].reshape(-1, head.fut_mode, head.fut_ts, 2)
+        best = outs['all_traj_cls_scores'][-1][i].reshape(-1, head.fut_mode).argmax(-1)
+        fut = traj[torch.arange(traj.shape[0], device=traj.device), best]
+        agents = torch.cat([outs['all_bbox_preds'][-1][i][:, 0:2], fut.flatten(1)], 1)[keep]
+
+        def vectors(loss, cls_idx):
+            pts = outs['map_all_pts_preds'][-1][i].clone()
+            pts[..., 0] = pts[..., 0] * (loss.pc_range[3] - loss.pc_range[0]) + loss.pc_range[0]
+            pts[..., 1] = pts[..., 1] * (loss.pc_range[4] - loss.pc_range[1]) + loss.pc_range[1]
+            return pts[outs['map_all_cls_scores'][-1][i].sigmoid()[:, cls_idx] >= loss.map_thresh]
+
+        return {'agents': agents.float().cpu(), 'bound': vectors(bnd, bnd.lane_bound_cls_idx).float().cpu(),
+                'div': vectors(dr, dr.lane_div_cls_idx).float().cpu()}
+
     def simple_test_pts(
         self,
         x,
@@ -425,6 +454,8 @@ class VAD(MVXTwoStageDetector):
             bbox_result['ego_fut_preds'] = outs['ego_fut_preds'][i].cpu()
             if 'ego_features' in outs and outs['ego_features'] is not None:
                 bbox_result['ego_features'] = outs['ego_features'][i].cpu()
+            if getattr(self, 'collect_plan_ctx', False):
+                bbox_result['plan_ctx'] = self.plan_loss_context(outs, i)
             bbox_result['ego_fut_cmd'] = ego_fut_cmd.cpu()
             bbox_results.append(bbox_result)
 

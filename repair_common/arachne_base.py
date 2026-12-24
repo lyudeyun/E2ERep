@@ -39,6 +39,7 @@ class ArachneBase:
         self.eval_batch_size = None  # Batch size for fitness evaluation (None = auto-detect based on GPU memory)
         self.keep = 0.0              # kappa of the keep term (VAD: ER and ERC fitness); 0 = no keep term
         self.keep_reference = None   # the original decoder, whose plans the keep term keeps
+        self.plan_ctx_json = None    # VAD, fitness vad: the JSON whose plan context pack (<name>.planctx.npz) to use
 
         # Optimization algorithm selection
         self.optimization_algorithm = 'PSO'  # Options: 'PSO' or 'DE' (Differential Evolution)
@@ -92,6 +93,8 @@ class ArachneBase:
         if 'de_mutation_factor' in kwargs:
             # DE mutation factor (F) in [0, 2]
             self.de_mutation_factor = kwargs['de_mutation_factor']
+        if 'plan_ctx_json' in kwargs:
+            self.plan_ctx_json = kwargs['plan_ctx_json']
         if 'keep' in kwargs:
             # (kappa, original decoder): adds the keep term to the fitness (ER, ERC); kappa 0 = none
             self.keep, self.keep_reference = kwargs['keep']

@@ -145,6 +145,9 @@ class ArachnePyTorch(ArachneBase):
         discrete:    fitness = -(N_pos - N_neg - 0.5 * N_mid - 10 * N_col)
         continuous:  fitness = sum of L2 errors
         continuous2: fitness = sum of L2 errors + 10 * N_col
+        uniad:       fitness = sum over the frames of UniAD's planning loss (L2 error, overlap with the annotated
+                     boxes; trel/repair/losses.py), i.e. N x the loss L_UniAD of the gradient techniques; needs the
+                     plan context pack of the JSON (set_options(plan_ctx_json=...))
 
         N_col counts frames whose plan collides (within the time horizon) at a step where
         the expert does not; the other frames are positive (L2 < threshold_good), middle
@@ -158,7 +161,7 @@ class ArachnePyTorch(ArachneBase):
         With use_original_l2_for_classification=True, L2 and collisions are read from the
         JSON (frames without a stored L2 are skipped) and the model is not run.
         """
-        if fitness_type not in ('discrete', 'continuous', 'continuous2'):
+        if fitness_type not in ('discrete', 'continuous', 'continuous2', 'uniad'):
             raise ValueError(f"Unknown fitness_type: {fitness_type}")
         repaired_layers.eval()
         device = next(repaired_layers.parameters()).device if hasattr(repaired_layers, 'parameters') \
@@ -260,6 +263,8 @@ class ArachnePyTorch(ArachneBase):
             fitness = discrete(n_pos, n_mid, n_neg, n_col)
         elif fitness_type == 'continuous':
             fitness = float('inf') if valid_frame_count == 0 else total_l2_error
+        elif fitness_type == 'uniad':
+            fitness = self._uniad_fitness(repaired_layers, cache, frame_data_dict, device)
         else:
             fitness = float('inf') if valid_frame_count == 0 else total_l2_error + 10.0 * n_col
 
@@ -268,6 +273,23 @@ class ArachnePyTorch(ArachneBase):
             print(f"[fitness-debug] fitness={fitness:.6f} total_l2={total_l2_error:.6f} mean_l2={mean_l2:.6f} "
                   f"collision_count={n_col} valid_frames={valid_frame_count}", flush=True)
         return float(fitness)
+
+    def _uniad_fitness(self, layers, cache, frame_data_dict, device):
+        """Sum over the frames of UniAD's planning loss of the decoder `layers` (fitness uniad); the plan
+        context of the frames is attached to the cache once (trel/repair/cache.py)."""
+        from trel.repair.cache import attach_plan_ctx
+        from trel.repair.losses import uniad_plan_terms
+        if getattr(cache, 'ctx_boxes', None) is None:
+            if not self.plan_ctx_json:
+                raise ValueError('fitness uniad needs set_options(plan_ctx_json=<the repair JSON>)')
+            attach_plan_ctx(cache, list(frame_data_dict.keys()), self.plan_ctx_json)
+        batch_size = self._eval_batch_size(device)
+        total = torch.zeros((), dtype=torch.float64, device=device)
+        with torch.no_grad():
+            for s in range(0, cache.n, batch_size):
+                idx = torch.arange(s, min(s + batch_size, cache.n), device=device)
+                total += sum(v.double().sum() for v in uniad_plan_terms(layers(cache.feats[idx]), cache, idx).values())
+        return float(total)
 
     def _compute_l2_error(self, pred_traj, gt_traj, cmd_idx=0):
         """

@@ -108,6 +108,12 @@ def parse_args():
         default=None,
         help='Optional directory to save per-frame occupancy/segmentation for collision recomputation.')
     parser.add_argument(
+        '--plan-ctx-output',
+        type=str,
+        default=None,
+        help="With --collect-data: also save, per frame, the perception outputs that VAD's planning "
+             "constraints use (VAD.plan_loss_context) into this one .npz, in the order of the JSON.")
+    parser.add_argument(
         '--print-collected',
         type=int,
         default=0,
@@ -234,6 +240,7 @@ def main():
     else:
         map_location = 'cpu'
     checkpoint = load_checkpoint(model, args.checkpoint, map_location=map_location)
+    model.collect_plan_ctx = bool(args.collect_data and args.plan_ctx_output)
     if args.fuse_conv_bn:
         model = fuse_conv_bn(model)
     # old versions did not save class info in checkpoints, this walkaround is
@@ -376,21 +383,21 @@ def main():
                     # (2) Ego handcrafted features (B2D ego_lcf_feat-style 9D vector)
                     if isinstance(info, dict):
                         try:
-                            ego_translation = np.asarray(info.get('ego_translation', [0, 0, 0]), dtype=np.float32).reshape(-1)
                             ego_accel = np.asarray(info.get('ego_accel', [0, 0, 0, 0]), dtype=np.float32).reshape(-1)
                             if ego_accel.shape[0] < 4:
                                 ego_accel = np.pad(ego_accel, (0, 4 - ego_accel.shape[0]), mode='constant')
                             ego_rotation_rate = np.asarray(info.get('ego_rotation_rate', [0, 0, 0]), dtype=np.float32).reshape(-1)
                             ego_size = np.asarray(info.get('ego_size', [0, 0]), dtype=np.float32).reshape(-1)
                             steer = float(info.get('steer', 0.0) or 0.0)
+                            # same layout as B2D_vad_dataset (velocity in slots 0-1 and 7, as fixed upstream in 0.0.4)
+                            ego_vel = np.asarray(info.get('ego_vel', [0, 0, 0]), dtype=np.float32).reshape(-1)
                             ego_lcf_feat = np.zeros(9, dtype=np.float32)
-                            ego_lcf_feat[0:2] = ego_translation[0:2] if ego_translation.shape[0] >= 2 else 0.0
+                            ego_lcf_feat[0:2] = ego_vel[0:2] if ego_vel.shape[0] >= 2 else 0.0
                             ego_lcf_feat[2:4] = ego_accel[2:4]
                             ego_lcf_feat[4] = float(ego_rotation_rate[-1]) if ego_rotation_rate.shape[0] > 0 else 0.0
                             ego_lcf_feat[5] = float(ego_size[1]) if ego_size.shape[0] > 1 else 0.0
                             ego_lcf_feat[6] = float(ego_size[0]) if ego_size.shape[0] > 0 else 0.0
-                            ego_lcf_feat[7] = float(np.sqrt((ego_translation[0] if ego_translation.shape[0] > 0 else 0.0) ** 2 +
-                                                            (ego_translation[1] if ego_translation.shape[0] > 1 else 0.0) ** 2))
+                            ego_lcf_feat[7] = float(ego_vel[0]) if ego_vel.shape[0] > 0 else 0.0
                             ego_lcf_feat[8] = float(steer)
                             ego_lcf_feat = ego_lcf_feat.tolist()
                         except Exception:
@@ -518,6 +525,19 @@ def main():
                 with open(args.data_output, 'w', encoding='utf-8') as f:
                     json.dump(collected, f, indent=2)
                 print('Saved collected data to {} (num_frames={})'.format(args.data_output, len(collected)))
+
+                if args.plan_ctx_output:
+                    # ragged per-frame arrays, concatenated, with offsets: frame k is rows off[k]:off[k+1]
+                    ctx = [(r['pts_bbox'] if 'pts_bbox' in r else r)['plan_ctx'] for r in results_list]
+                    pack = {'scene_token': np.array([it['scene_token'] for it in collected]),
+                            'frame_idx': np.array([it['frame_idx'] for it in collected], dtype=np.int64)}
+                    for key in ('agents', 'bound', 'div'):
+                        arrs = [c[key].numpy() for c in ctx]
+                        pack[key] = np.concatenate(arrs).astype(np.float32)
+                        pack[key + '_off'] = np.concatenate([[0], np.cumsum([len(a) for a in arrs])]).astype(np.int64)
+                    np.savez_compressed(args.plan_ctx_output, **pack)
+                    print('Saved planning-constraint context to {} (agents {}, bound vectors {}, divider vectors {})'
+                          .format(args.plan_ctx_output, len(pack['agents']), len(pack['bound']), len(pack['div'])))
 
                 # Optional: print a small preview for quick verification
                 if getattr(args, 'print_collected', 0) and int(args.print_collected) > 0:

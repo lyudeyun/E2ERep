@@ -602,4 +602,8 @@ def main():
         sys.exit(0)
 
 if __name__ == '__main__':
+    # SIGUSR1 prints the Python stack of every thread, also while the main thread is blocked in a C call;
+    # leaderboard/scripts/run_closed_loop_eval.sh sends it when the evaluator stops printing.
+    import faulthandler
+    faulthandler.register(signal.SIGUSR1, all_threads=True)
     main()

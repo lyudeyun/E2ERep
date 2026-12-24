@@ -89,7 +89,7 @@ class RouteIndexer():
                 # Patch to fix some cases where the progress might be higher than the actual results
                 resume_index = max(check_index - 1, 0)
 
-        if entry_status == "Crashed":
+        if entry_status == "Crashed" and resume_index == progress[0]:  # else already back at the crashed route
             self.index = max(0, resume_index - 1)  # Something went wrong, repeat the last route
         else: 
             self.index = max(0, resume_index)

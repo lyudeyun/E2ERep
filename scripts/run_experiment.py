@@ -8,6 +8,7 @@ import sys
 import subprocess
 from pathlib import Path
 import argparse
+import hashlib
 import re
 import os
 import shlex
@@ -41,7 +42,7 @@ def parse_fitness_choice(value):
     """
     Map paper abbreviations or legacy CLI tokens to internal fitness keys.
 
-    Paper: CA -> discrete, ER -> continuous, ERC -> continuous2; VAD -> vad (VAD's planning loss).
+    Paper: CA -> discrete, ER -> continuous, ERC -> continuous2; VAD -> vad, UNIAD -> uniad (the model's training loss).
     Legacy: discrete, continuous, continuous2, all (unchanged).
     """
     key = str(value).strip().lower()
@@ -53,12 +54,13 @@ def parse_fitness_choice(value):
         'continuous': 'continuous',
         'continuous2': 'continuous2',
         'vad': 'vad',
+        'uniad': 'uniad',
         'all': 'all',
     }
     if key not in aliases:
         raise argparse.ArgumentTypeError(
             f"invalid fitness {value!r}; expected CA|ER|ERC "
-            f"or VAD or discrete|continuous|continuous2|all"
+            f"or VAD|UNIAD or discrete|continuous|continuous2|all"
         )
     return aliases[key]
 
@@ -152,6 +154,8 @@ def generate_experiment_name(model_name, rep_method, search_algo, search_algo_pa
         fitness_str = 'CONT2'
     elif fitness == 'vad':
         fitness_str = 'VADLOSS'
+    elif fitness == 'uniad':
+        fitness_str = 'UNIADLOSS'
     else:
         fitness_str = 'DISC'
     if keep:
@@ -394,8 +398,16 @@ def run_repair(model_name, model_type, baseline_json, exp_dir, repo_root,
     print(f"Using CUDA device: {cuda_device}")
     log_file = (repair_dir / "repair.log").resolve()
 
-    # Check if repaired model already exists
+    # Check if repaired model already exists; it is reused only if the same command (without the device) made it
     repaired_model = (output_dir / repaired_model_name).resolve()
+    command_file = repair_dir / 'command.txt'
+    command = ' '.join(cmd[2:])
+    if localized_weights:
+        command += ' # weights md5 ' + hashlib.md5(Path(localized_weights).read_bytes()).hexdigest()
+    if repaired_model.exists() and command_file.exists() and command_file.read_text().strip() != command:
+        raise RuntimeError(f"{repair_dir} holds a repair with other settings; remove it or choose another folder")
+    if not repaired_model.exists():
+        command_file.write_text(command + '\n')
     if repaired_model.exists():
         print(f"Repaired model already exists, reusing: {repaired_model}")
         return repaired_model
@@ -436,10 +448,10 @@ def run_evaluation(model_name, model_type, repaired_model, eval_dataset, exp_dir
                    cuda_device='0', use_tmpfs_data=False, occ_output_dir=None, eval_mode='cached'):
     """Open-loop evaluation of a full repaired checkpoint on eval_dataset.
 
-    eval_mode 'cached' (VAD): only the planning head changes in a repair, so it is run on the
+    eval_mode 'cached': only the planning head changes in a repair, so it is run on the
     decoder inputs cached in the original model's baseline JSON of eval_dataset (generated once
-    if missing) and scored as test.py scores it; same per-frame results as 'full' (collisions
-    identical, L2 within 1e-5 m) in seconds. 'full': test.py on the camera images."""
+    if missing; for UniAD its vadRule JSON) and scored as test.py scores it; for VAD, same
+    per-frame results as 'full' (collisions identical, L2 within 1e-5 m) in seconds. 'full': test.py on the camera images."""
     print("\n" + "="*80)
     print("Running Open-loop Evaluation")
     print("="*80)
@@ -455,10 +467,8 @@ def run_evaluation(model_name, model_type, repaired_model, eval_dataset, exp_dir
     output_json = (eval_dir / f"{model_lower}_rep_val.json").resolve()
 
     if eval_mode == 'cached':
-        if model_type == "VAD":
-            return run_cached_evaluation(model_name, model_type, repaired_model, eval_dataset,
-                                         output_json, repo_root, cuda_device)
-        print("Cached evaluation is implemented for VAD only; running test.py.")
+        return run_cached_evaluation(model_name, model_type, repaired_model, eval_dataset,
+                                     output_json, repo_root, cuda_device)
     
     # Build cfg-options string
     ann_file = str(eval_dataset)
@@ -565,10 +575,13 @@ def run_evaluation(model_name, model_type, repaired_model, eval_dataset, exp_dir
 
 def run_cached_evaluation(model_name, model_type, repaired_model, eval_dataset, output_json, repo_root,
                           cuda_device='0'):
-    """eval_mode 'cached' of run_evaluation (VAD): writes output_json in test.py's format."""
+    """eval_mode 'cached' of run_evaluation: writes output_json in test.py's format."""
     import json
     import torch
-    from repair_common.frame_cache import evaluate_vad_planner, load_vad_decoder, occ_pack_path, save_planner_eval
+    from repair_common.frame_cache import (evaluate_uniad_planner, evaluate_vad_planner, load_uniad_decoder,
+                                           load_vad_decoder, occ_pack_path, save_planner_eval)
+    evaluate, load_decoder = {'VAD': (evaluate_vad_planner, load_vad_decoder),
+                              'UniAD': (evaluate_uniad_planner, load_uniad_decoder)}[model_type]
 
     baseline_json = shared_baseline_json(model_name, model_type, eval_dataset, repo_root)
     if not baseline_json.exists():
@@ -578,6 +591,11 @@ def run_cached_evaluation(model_name, model_type, repaired_model, eval_dataset, 
                                       cuda_device, target_filename=baseline_json.name,
                                       occ_output_dir=str(baseline_json.parent / "occ_tmp")):
             return False
+    if model_type == 'UniAD':                  # metrics by VAD's rule, as all UniAD results
+        baseline_json = baseline_json.with_name(baseline_json.stem + '_vadRule.json')
+        if not baseline_json.exists():
+            print(f"ERROR: {baseline_json} missing (python baseline/convert_uniad_to_vad_metrics.py)")
+            return False
     pack = occ_pack_path(baseline_json)
     if not Path(pack).exists():
         print(f"ERROR: occupancy pack {pack} missing (python repair_common/frame_cache.py {baseline_json})")
@@ -585,8 +603,8 @@ def run_cached_evaluation(model_name, model_type, repaired_model, eval_dataset, 
     print(f"Cached evaluation of {repaired_model} on {baseline_json}")
     state = torch.load(str(repaired_model), map_location='cpu')
     device = f"cuda:{cuda_device}"
-    decoder = load_vad_decoder(state.get('state_dict', state), device)
-    records = evaluate_vad_planner(decoder, json.load(open(baseline_json)), pack, device)
+    decoder = load_decoder(state.get('state_dict', state), device)
+    records = evaluate(decoder, json.load(open(baseline_json)), pack, device)
     save_planner_eval(records, output_json,
                       f"cached evaluation (planning head on the cached decoder inputs)\n"
                       f"run: {output_json.parent.parent}\nframes: {baseline_json}\noccupancy: {pack}")
@@ -932,7 +950,7 @@ def main():
         help=(
             'Fitness / objective (paper vs legacy alias): '
             'CA or discrete (count-based); ER or continuous (total L2); '
-            'ERC or continuous2 (L2 + collision penalty); VAD (VAD\'s planning loss, VAD only); '
+            'ERC or continuous2 (L2 + collision penalty); VAD or UNIAD (the training loss of that model); '
             'all (run CA, ER, ERC sequentially). '
             'Matching is case-insensitive for CA/ER/ERC.'
         ),
@@ -1051,7 +1069,7 @@ def main():
     )
     parser.add_argument(
         '--eval-mode', choices=['cached', 'full'], default='cached',
-        help="Open-loop evaluation: 'cached' (VAD; planning head on the cached decoder inputs of the "
+        help="Open-loop evaluation: 'cached' (planning head on the cached decoder inputs of the "
              "original model's baseline of --eval-dataset, seconds) or 'full' (test.py on the images)."
     )
     

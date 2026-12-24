@@ -1,5 +1,29 @@
 __pycache__/
-baseline/VAD/vad_base_baseline_b2d_infos_val_partB_25clips.json
+baseline/VAD/b2d_val/vad_base_baseline_b2d_infos_val_partB_25clips.json
 
 # CARLA installation (downloaded separately, ~20 GB)
 Bench2DriveZoo/carla/
+
+# TRel extension: experiment outputs stay out of git
+trel/results/
+
+# editor, test and NFS leftovers
+.vscode/
+.cursor/
+.pytest_cache/
+.nfs*
+
+# LaTeX build files (keep main.pdf)
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.synctex.gz
+ISSRE_2026_TRel_*/main.log
+
+# closed-loop runs of the ISSRE 2026 version (results, not code)
+closed_loop_baseline_issre26/
+
+# closed-loop baselines of the TRel extension (results, not code)
+closed_loop_baseline_trel27/
