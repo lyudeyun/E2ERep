@@ -359,8 +359,8 @@ def main():
         print(f"      Range: {weight_range:.6f} (Max - Min)")
         print(f"      Mean: {weight_mean:.6f}")
         print(f"      Std: {weight_std:.6f}")
-        print(f"      Search bounds: [{weight_min - weight_range * 1.0:.6f}, {weight_max + weight_range * 1.0:.6f}] (extended by ±100%)")
-        print(f"      Initialization perturbation: ±{weight_range * 0.05:.6f} (5% of range)")
+        print(f"      Search bounds: [{weight_min - weight_range * 0.5:.6f}, {weight_max + weight_range * 0.5:.6f}] (extended by ±50%)")
+        print(f"      Initialization perturbation: ±{weight_range * 0.1:.6f} (10% of range)")
 
     print(f"  Total: {total_params} parameters across {len(args.layers)} layer(s)")
 
