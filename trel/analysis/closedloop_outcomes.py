@@ -98,10 +98,7 @@ def plot(counts, model_cfg, out_path, n_routes):
     import matplotlib.pyplot as plt
 
     plt.rcParams.update({
-        'font.family': 'serif',
-        'font.serif': ['Liberation Serif', 'DejaVu Serif'],
-        'mathtext.fontset': 'stix',
-        'font.size': 8,
+        'font.size': 7,
         'axes.linewidth': 0.6,
         'xtick.major.width': 0.6,
         'ytick.major.width': 0.6,
@@ -117,10 +114,11 @@ def plot(counts, model_cfg, out_path, n_routes):
     orig_completed = counts['Original']['comp_clean'] + counts['Original']['comp_inf']
 
     fig, ax = plt.subplots(figsize=(3.45, 2.75))
-    fig.subplots_adjust(top=0.875, bottom=0.125, left=0.235, right=0.97)
+    fig.subplots_adjust(top=0.875, bottom=0.125, left=0.205, right=0.985)
+    per_route = 72 * fig.get_figwidth() * ax.get_position().width / n_routes     # printed width of one route (pt)
     for y, key, _ in rows:
         if key not in counts:
-            ax.text(n_routes / 2, y, 'running', ha='center', va='center', fontsize=6.5, color='#888888', style='italic')
+            ax.text(n_routes / 2, y, 'running', ha='center', va='center', fontsize=5.8, color='#888888', style='italic')
             continue
         whole = key == 'Original' and all(float(v).is_integer() for v in counts[key].values())
         left = 0.0
@@ -128,27 +126,29 @@ def plot(counts, model_cfg, out_path, n_routes):
             val = counts[key][cat]
             ax.barh(y, val, left=left, height=0.76, color=fc, edgecolor='white', linewidth=0.6,
                     label=label if key == 'Original' else None)
-            if val >= 3.2:
+            if val:                                    # in a narrow cell the number is smaller
+                size = min(5.4, max(4.2, 0.62 * val * per_route))
                 ax.text(left + val / 2, y - 0.02, f'{val:.0f}' if whole else f'{val:.1f}', ha='center', va='center_baseline',
-                        fontsize=6, color=tcolor, zorder=5, bbox={'facecolor': fc, 'edgecolor': 'none', 'pad': 0.3})
+                        fontsize=size, color=tcolor, zorder=5,
+                        bbox={'facecolor': fc, 'edgecolor': 'none', 'pad': 0.3} if val >= 3.2 else None)
             left += val
 
     # thin lines between the blocks, and the routes that the original model completes
     for y, name in starts:
         ax.axhline(y - 0.675, color='#cccccc', lw=0.5, ls=':')
-        ax.text(-0.295, y, name, transform=ax.get_yaxis_transform(), fontsize=7.5, fontweight='bold', va='center')
+        ax.text(-0.25, y, name, transform=ax.get_yaxis_transform(), fontsize=6.5, fontweight='bold', va='center')
     ax.axvline(orig_completed, color='#222222', lw=0.7, ls='--', zorder=4)
     ax.set_xlim(0, n_routes)
     ax.set_xticks([0, 11, 22, 33, 44])
-    ax.tick_params(axis='x', labelsize=7, length=2.5, pad=2)
-    ax.set_xlabel('Mean routes (out of 44)', fontsize=7.5, labelpad=2)
-    ax.set_yticks([r[0] for r in rows], [r[2] for r in rows], fontsize=7.5)
+    ax.tick_params(axis='x', labelsize=6.2, length=2.5, pad=2)
+    ax.set_xlabel('Mean routes (out of 44)', fontsize=6.5, labelpad=2)
+    ax.set_yticks([r[0] for r in rows], [r[2] for r in rows], fontsize=6.5)
     ax.get_yticklabels()[0].set_fontweight('bold')
     ax.tick_params(axis='y', length=0, pad=2)
     ax.set_ylim(rows[-1][0] + 0.6, -0.6)
     ax.spines[['top', 'right']].set_visible(False)
     ax.spines[['left', 'bottom']].set_color('#444444')
-    fig.legend(*ax.get_legend_handles_labels(), loc='upper center', ncol=2, frameon=False, fontsize=7, handlelength=1.1,
+    fig.legend(*ax.get_legend_handles_labels(), loc='upper center', ncol=2, frameon=False, fontsize=6.2, handlelength=1.1,
                handletextpad=0.4, columnspacing=1.6, labelspacing=0.25, borderaxespad=0, bbox_to_anchor=(0.56, 1.0))
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path)
@@ -181,8 +181,7 @@ def plot_transfer(summary, model_name, model_cfg, out_path):
     pts = [(key[:-len(suf)] if key.endswith(suf) else key, o, r) for key, _, o, r in openloop_points(summary, tm)]
     pts = [(k, 100 * (o['l2_3'] - ol_orig['l2_3']) / ol_orig['l2_3'], r['ds'],
             o['l2_3'] < ol_orig['l2_3'] and o['tcol'] < ol_orig['tcol']) for k, o, r in pts if k in FAMILY]
-    plt.rcParams.update({'font.family': 'serif', 'font.serif': ['Liberation Serif', 'DejaVu Serif'],
-                         'mathtext.fontset': 'stix', 'font.size': 7.5, 'axes.linewidth': 0.6,
+    plt.rcParams.update({'font.size': 6.3, 'axes.linewidth': 0.6,
                          'xtick.major.width': 0.6, 'ytick.major.width': 0.6, 'xtick.major.size': 2.5,
                          'ytick.major.size': 2.5, 'pdf.fonttype': 42})
     fig, ax = plt.subplots(figsize=(3.45, 2.05))
@@ -190,7 +189,7 @@ def plot_transfer(summary, model_name, model_cfg, out_path):
     ax.axhline(st.mean(ds_orig), color='#222222', lw=0.7, ls='--', zorder=1)
     ax.axvline(0, color='#bbbbbb', lw=0.5, ls=':', zorder=1)
     xs = [x for _, x, _, _ in pts]
-    ax.text(min(xs) - 0.4, st.mean(ds_orig) + 0.3, 'Original', fontsize=7, fontweight='bold', color='#222222',
+    ax.text(min(xs) - 0.4, st.mean(ds_orig) + 0.3, 'Original', fontsize=6, fontweight='bold', color='#222222',
             va='bottom')
     for k, x, ds, both in sorted(pts, key=lambda p: p[3]):     # hollow first, filled on top
         colour, marker = FAMILY[k]
@@ -202,17 +201,17 @@ def plot_transfer(summary, model_name, model_cfg, out_path):
     filled = [ds for _, _, ds, both in pts if both]      # models that improve both open-loop metrics
     ax.text(min(xs) - 0.3, min(ds for _, _, ds, _ in pts) + 0.2,
             f'Filled: {sum(d < min(ds_orig) for d in filled)} of {len(filled)}\nbelow the grey band',
-            fontsize=6.8, color='#444444', va='bottom', linespacing=1.15)
+            fontsize=5.8, color='#444444', va='bottom', linespacing=1.15)
     ax.set_xlim(min(xs) - 0.5, max(0.0, max(xs)) + 0.4)
     ax.set_xticks(range(-8, 1, 2))
-    ax.set_xlabel('Change of L2 error at 3\u2009s on the test set (%)', labelpad=2)
+    ax.set_xlabel(r'Change of $\mu_{\mathtt{L2\_Err}}$ on $D_{\mathit{test}}$ (%)', labelpad=2)
     ax.set_ylabel('Driving score', labelpad=2)
     ax.spines[['top', 'right']].set_visible(False)
     ax.spines[['left', 'bottom']].set_color('#444444')
     handles = [Line2D([], [], ls='', marker=m, markersize=4.2 if m == 'o' else 3.6, markerfacecolor=c,
                       markeredgecolor='white', markeredgewidth=0.4, label=NAMES.get(k, k)) for k, (c, m) in FAMILY.items()]
     ax.legend(handles=handles, loc='lower center', bbox_to_anchor=(0.5, 1.0), ncol=3, frameon=False,
-              fontsize=7, handletextpad=0.15, columnspacing=1.4, labelspacing=0.25, borderaxespad=0.2)
+              fontsize=6, handletextpad=0.15, columnspacing=1.4, labelspacing=0.25, borderaxespad=0.2)
     fig.savefig(out_path, bbox_inches='tight', pad_inches=0.02)
     plt.close(fig)
     print(f'figure: {out_path}')
@@ -238,8 +237,7 @@ def plot_cases(summary, out_path):
     import matplotlib.pyplot as plt
     from PIL import Image
 
-    plt.rcParams.update({'font.family': 'serif', 'font.serif': ['Liberation Serif', 'DejaVu Serif'],
-                         'mathtext.fontset': 'stix', 'font.size': 7, 'pdf.fonttype': 42})
+    plt.rcParams.update({'font.size': 6, 'pdf.fonttype': 42})
     # inches: page column, row labels, gaps, image size (16:9 without the top 15%), title and time label
     width, left, gap, title_h, time_h, n = 3.45, 0.13, 0.025, 0.16, 0.12, 4
     w = (width - left - (n - 1) * gap) / n
@@ -249,13 +247,13 @@ def plot_cases(summary, out_path):
     y = height
     for rid, title, runs in CASES:
         y -= title_h
-        fig.text((left + width) / 2 / width, (y + 0.035) / height, title, ha='center', va='bottom', fontsize=7.2)
+        fig.text((left + width) / 2 / width, (y + 0.035) / height, title, ha='center', va='bottom', fontsize=6.3)
         for row, (label, key, run, first) in enumerate(runs):
             info = summary['approaches'][key][run]
             rec = load_routes(info['dir'], {rid})[rid]
             folder = Path(glob.glob(str(REPO / info['dir'] / 'g*' / rec['save_name']))[0])
             y -= h + gap * row
-            fig.text(0.055 / width, (y + h / 2) / height, label, rotation=90, ha='center', va='center', fontsize=6.5)
+            fig.text(0.055 / width, (y + h / 2) / height, label, rotation=90, ha='center', va='center', fontsize=5.4)
             for k in range(n):
                 fr = first + k
                 ax = fig.add_axes([(left + k * (w + gap)) / width, y / height, w / width, h / height])
@@ -263,7 +261,7 @@ def plot_cases(summary, out_path):
                 im = im.crop((0, round(0.15 * im.height), im.width, im.height))
                 ax.imshow(im.resize((600, round(600 * im.height / im.width)), Image.LANCZOS), aspect='auto')
                 speed = json.loads((folder / 'meta' / f'{fr:04d}.json').read_text())['speed']
-                ax.text(0.025, 0.05, f'{speed:.1f} m/s', transform=ax.transAxes, color='white', fontsize=5.8, va='bottom',
+                ax.text(0.025, 0.05, f'{speed:.1f} m/s', transform=ax.transAxes, color='white', fontsize=5, va='bottom',
                         bbox={'facecolor': 'black', 'alpha': 0.55, 'edgecolor': 'none', 'pad': 0.8})
                 ax.set_xticks([])
                 ax.set_yticks([])
@@ -272,7 +270,7 @@ def plot_cases(summary, out_path):
                     sp.set_linewidth(0.4)
     for k in range(n):
         fig.text((left + k * (w + gap) + w / 2) / width, 0.0,
-                 '$t$' if k == 0 else f'$t$ + {k * FRAME_S:g} s', ha='center', va='bottom', fontsize=7)
+                 '$t$' if k == 0 else f'$t$ + {k * FRAME_S:g} s', ha='center', va='bottom', fontsize=6)
     fig.savefig(out_path, dpi=600)
     plt.close(fig)
     print(f'figure: {out_path}')

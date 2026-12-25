@@ -209,10 +209,10 @@ def paper_figures(result, fig_dir, suffix='_vad'):
     order = [name({'fl': fl, 'fitness': f, 'wr': w}) for fl in FL for f in FITNESS for w in WEIGHTS]
     colors = {'Low': '#66c2a5', 'Med': '#fc8d62', 'High': '#8da0cb'}
     fit_tex = {'ER': 'fit_{ER}', 'ERC': 'fit_{ERC}', 'CA': 'fit_{CA}'}
-    plt.rcParams['font.size'] = 14                # single column: ~7 pt at \columnwidth
+    plt.rcParams.update({'font.size': 14, 'pdf.fonttype': 42})   # single column: ~7 pt at \columnwidth
     orig = {'L2': result['original_sum_l2'] / n, 'colls': result['original_colls']}
-    label = {'L2': (r'$\mu_{\mathrm{L2\_Err}}$', r'$\mu_{\mathrm{L2\_Err}}(M_{\mathrm{orig}}, D_{\mathrm{sel}})$ = ' + f"{orig['L2']:.4f}"),
-             'colls': ('#colls', '#' + r'$\mathrm{colls}(M_{\mathrm{orig}}, D_{\mathrm{sel}})$ = ' + f"{orig['colls']:.0f}")}
+    label = {'L2': (r'$\mu_{\mathtt{L2\_Err}}$', r'$\mu_{\mathtt{L2\_Err}}(M_{\mathrm{orig}}, D_{\mathrm{sel}})$ = ' + f"{orig['L2']:.4f}"),
+             'colls': (r'$\mathtt{\#colls}$', r'$\mathtt{\#colls}(M_{\mathrm{orig}}, D_{\mathrm{sel}})$ = ' + f"{orig['colls']:.0f}")}
 
     def bracket(ax, x0, x1, y, text, color, lw):
         tr = ax.get_xaxis_transform()

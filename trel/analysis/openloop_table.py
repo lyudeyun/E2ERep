@@ -194,10 +194,10 @@ def result_figures(summary, model_name, fig_dir):
     blocks = MODELS[model_name]['blocks']
     colors = ['#66c2a5', '#fc8d62', '#8da0cb', '#e78ac3', '#a6d854', '#ffd92f']
     objectives = [r'Objective $\mathit{ERC}$', r'Objective $\mathit{TL}$']     # as the subscripts of the paper
-    metrics = {'l2_3': (r'$\mu_{\mathrm{L2\_Err}}$ (m)', r'$\mu_{\mathrm{L2\_Err}}(M_{\mathrm{orig}}, D_{\mathrm{test}})$ = %.3f', 'l2'),
-               'tcol': ('#colls', r'#$\mathrm{colls}(M_{\mathrm{orig}}, D_{\mathrm{test}})$ = %d', 'colls')}
+    metrics = {'l2_3': (r'$\mu_{\mathtt{L2\_Err}}$ (m)', r'$\mu_{\mathtt{L2\_Err}}(M_{\mathrm{orig}}, D_{\mathrm{test}})$ = %.3f', 'l2'),
+               'tcol': (r'$\mathtt{\#colls}$', r'$\mathtt{\#colls}(M_{\mathrm{orig}}, D_{\mathrm{test}})$ = %d', 'colls')}
     fig_dir.mkdir(parents=True, exist_ok=True)
-    plt.rcParams['font.size'] = 14                # single column: ~7 pt at \\columnwidth
+    plt.rcParams.update({'font.size': 14, 'pdf.fonttype': 42})   # single column: ~7 pt at \\columnwidth
     paths = []
     for key, (ylabel, orig_label, stem) in metrics.items():
         fig, ax = plt.subplots(figsize=(7, 3.3))
@@ -505,10 +505,10 @@ def comparison_figures(summary_file):
     approaches = [key for key, _, _ in MODELS['VAD']['blocks'][0][1]]
     minus = lambda text: text.replace('-', '\u2212')  # noqa: E731
     name_of = lambda key: key.replace('RandomRep', 'RandRep')  # noqa: E731  (its name in the paper)
-    # the font of the paper's other figures; sizes in pt, drawn at the full text width
-    rc = {'font.family': 'serif', 'font.serif': ['Liberation Serif', 'DejaVu Serif'], 'mathtext.fontset': 'stix', 'font.size': 7.5,
-          'axes.linewidth': 0.5, 'pdf.fonttype': 42, 'xtick.major.width': 0.5, 'xtick.major.size': 2, 'xtick.labelsize': 7,
-          'ytick.major.size': 0, 'ytick.labelsize': 7, 'xtick.major.pad': 2, 'axes.axisbelow': True, 'axes.spines.top': False,
+    # the default font of matplotlib, as in the paper's other figures; sizes in pt, drawn at the full text width
+    rc = {'font.size': 6.5,
+          'axes.linewidth': 0.5, 'pdf.fonttype': 42, 'xtick.major.width': 0.5, 'xtick.major.size': 2, 'xtick.labelsize': 6,
+          'ytick.major.size': 0, 'ytick.labelsize': 6.2, 'xtick.major.pad': 2, 'axes.axisbelow': True, 'axes.spines.top': False,
           'axes.spines.right': False, 'axes.spines.left': False, 'grid.color': grid, 'grid.linewidth': 0.35}
     FIGURES.mkdir(parents=True, exist_ok=True)
     with plt.rc_context(rc):
@@ -534,7 +534,7 @@ def comparison_figures(summary_file):
             ax.set_position([box.x0 - 0.004, box.y0, box.width - 0.004, box.height])
         edges = [-0.6] + [yy - 0.75 for yy, _ in heads[1:]] + [y - 0.2]
         for m, (name, model, tests, _) in enumerate(models):
-            for ax, k, title in zip(axes[3 * m:], (*TEST_KEYS, 'DS'), ('L2 error (m)', '#colls', 'Driving score')):
+            for ax, k, title in zip(axes[3 * m:], (*TEST_KEYS, 'DS'), ('$\\mu_{\\mathtt{L2\\_Err}}$ (m)', '$\\mathtt{\\#colls}$', 'Driving score')):
                 reach = 0
                 for yy, _, items in rows:
                     for objective, offset, a, b in items:
@@ -555,10 +555,10 @@ def comparison_figures(summary_file):
                 ax.xaxis.set_major_formatter(lambda v, _: minus(f'{v:+.3g}') if abs(v) > 1e-9 else '0')
                 if reach == 1:
                     ax.set_xticks([0])
-                ax.set_title(title, fontsize=7.5, pad=3)
-                ax.set_xlabel('\u2190 worse   better \u2192', fontsize=6.5, color=muted, labelpad=1.5)
+                ax.set_title(title, fontsize=6.5, pad=3)
+                ax.set_xlabel('\u2190 worse   better \u2192', fontsize=5.6, color=muted, labelpad=1.5)
             box = axes[3 * m].get_position(), axes[3 * m + 2].get_position()
-            fig.text((box[0].x0 + box[1].x1) / 2, 0.895, name, ha='center', fontsize=9, weight='bold')
+            fig.text((box[0].x0 + box[1].x1) / 2, 0.895, name, ha='center', fontsize=8, weight='bold')
             fig.add_artist(plt.Line2D([box[0].x0, box[1].x1], [0.882] * 2, color=ink, lw=0.5))
         axes[0].set_ylim(edges[-1], edges[0])
         for edge in edges[1:-1]:                    # a thin line between the questions, over the whole width
@@ -569,7 +569,7 @@ def comparison_figures(summary_file):
             axes[0].annotate(text, (0.005, yy), xycoords=('figure fraction', 'data'), weight='bold', va='center')
         fig.legend(handles=[plt.Line2D([], [], color=c, marker=mk, ms=4, lw=1.3, label={'TL $-$ ERC': 'TL \u2212 ERC (RQ3)'}.get(o, o))
                             for o, (c, mk, _) in style.items()],
-                   loc='upper center', bbox_to_anchor=(0.59, 1.01), ncols=3, frameon=False, fontsize=7.5, handlelength=1.8, columnspacing=2.5)
+                   loc='upper center', bbox_to_anchor=(0.59, 1.01), ncols=3, frameon=False, fontsize=6.5, handlelength=1.8, columnspacing=2.5)
         fig.savefig(FIGURES / 'differences.pdf')
         plt.close(fig)
 
@@ -594,11 +594,11 @@ def comparison_figures(summary_file):
                     ax.plot([st.mean(runs)] * 2, [yy - 0.36, yy + 0.36], color=ink, lw=1.1, zorder=4)
                 text = 'Difference from $M_{\\mathit{orig}}$' if key == 'Original' else \
                     minus(f"{t['diff']:+.1f} [{t['low']:+.1f}, {t['high']:+.1f}]") if t else '\u2013'
-                ax.text(1.02, yy, text, transform=right, va='center', fontsize=7, color=muted if key == 'Original' else ink)
+                ax.text(1.02, yy, text, transform=right, va='center', fontsize=6, color=muted if key == 'Original' else ink)
             ax.set_yticks([e[0] for e in entries], [e[2] for e in entries])
             ax.set_ylim(entries[-1][0] + 0.6, -0.6)
             ax.set_xlim(min(every) - 2, max(every) + 2)
-            ax.set_title(name, fontsize=9, weight='bold', pad=4)
+            ax.set_title(name, fontsize=8, weight='bold', pad=4)
             ax.set_xlabel('\u2190 worse   Driving score   better \u2192', labelpad=2)
             ax.grid(axis='y')
         fig.savefig(FIGURES / 'driving_scores.pdf')
