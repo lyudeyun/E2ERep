@@ -72,7 +72,7 @@ def name(c):
     return f"FL{c['fl']}_{c['fitness']}_{c['wr']}"
 
 
-def run(model, c, out, runs, threads):
+def run(model, c, out, runs, threads, seed=None):
     m = MODELS[model]
     log = out / f'{name(c)}.log'
     cmd = [sys.executable, 'scripts/run_experiment.py', '--model-type', model, '--model-name', m['name'],
@@ -83,6 +83,8 @@ def run(model, c, out, runs, threads):
            '--repair-dataset', REPAIR_PKL, '--baseline-json', m['repair_json'],
            '--eval-dataset', f'{INFOS}/b2d_infos_val.pkl', '--skip-eval',
            '--num-runs', str(runs), '--exp-dir', str(out / name(c)), '--eval-cuda-device', '0']
+    if seed is not None:
+        cmd += ['--repair-seed', str(seed)]
     # parallel jobs: cap the CPU threads of each, or they spin against each other
     env = dict(os.environ, OMP_NUM_THREADS=str(threads), MKL_NUM_THREADS=str(threads))
     with open(log, 'w') as f:
@@ -129,7 +131,6 @@ def summarise(model, out):
                   + (f" +- {st.stdev(vals):.1f}" if len(vals) > 1 else ''), flush=True)
     result['select_frames'] = len(valid)
     result['model'] = model
-    (out / 'selection.json').write_text(json.dumps(result, indent=1))
     return result
 
 
@@ -285,6 +286,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--model', choices=tuple(MODELS), default='VAD')
     ap.add_argument('--runs', type=int, default=10)
+    ap.add_argument('--repair-seed', type=int, default=None,
+                    help='seed of the first run of the first configuration; the following runs, then those of the next '
+                         'configurations, count up from it (default: unseeded, as in the paper)')
     ap.add_argument('--jobs', type=int, default=3, help='configurations run at the same time (not timed)')
     ap.add_argument('--threads', type=int, default=8, help='CPU threads of each job')
     ap.add_argument('--out', help='default: trel/results/openloop/e2erep_config_selection[_uniad]')
@@ -297,10 +301,15 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     if not (args.summarise_only or args.report_only):
         with ThreadPoolExecutor(args.jobs) as pool:
-            list(pool.map(lambda c: run(args.model, c, out, args.runs, args.threads), configs()))
+            # every configuration has its own seeds, so that their runs are independent
+            seeds = [None if args.repair_seed is None else args.repair_seed + i * args.runs for i in range(len(configs()))]
+            list(pool.map(lambda c, seed: run(args.model, c, out, args.runs, args.threads, seed), configs(), seeds))
     result = json.loads((out / 'selection.json').read_text()) if args.report_only else summarise(args.model, out)
     if 'select_frames' not in result:                    # selection.json written before it was stored
         result['select_frames'] = sum(bool(r.get('fut_valid_flag')) for r in json.load(open(REPO / m['select_json'])))
+    wrong = {name(c): n for c in configs() if (n := result['configs'].get(name(c), {}).get('runs', 0)) != args.runs}
+    if wrong:
+        sys.exit(f'expected {args.runs} runs of each configuration, found: {wrong}')
     analyse(result)
     (out / 'selection.json').write_text(json.dumps(result, indent=1))
     report(result)

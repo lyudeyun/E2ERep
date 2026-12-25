@@ -334,11 +334,11 @@ class DEOptimizer:
                             mutant[key] = individual['position'].get(key, 0.0)
                 
                 # Apply bounds to mutant (Arachne v2 style: per-weight bounds)
-                for idx, weight_info in enumerate(weights_to_repair):
+                for dim_idx, weight_info in enumerate(weights_to_repair):
                     layer_name, i, j = weight_info[0], weight_info[1], weight_info[2]
                     key = (layer_name, i, j)
                     if key in mutant:
-                        bound_min, bound_max = bounds[idx]
+                        bound_min, bound_max = bounds[dim_idx]
                         mutant[key] = np.clip(mutant[key], bound_min, bound_max)
                 
                 # Binomial crossover to create trial vector (Arachne v2 style)
@@ -454,7 +454,7 @@ class DEOptimizer:
             with open(individuals_file, 'w') as f:
                 json.dump({
                     'total_evaluations': len(individual_evaluations),
-                    'num_iterations': len(fitness_history) - 1,
+                    'num_iterations': len(fitness_history) - 2,  # without the original model and the initial population
                     'num_individuals': len(individuals),
                     'de_strategy': self.de_strategy,
                     'de_crossover_rate': self.de_crossover_rate,

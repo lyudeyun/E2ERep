@@ -254,6 +254,11 @@ class ArachnePyTorch(ArachneBase):
                 fitness += self.keep * valid_frame_count * \
                     torch.linalg.norm(plans[good] - plan_0[good], dim=-1).mean().item()
 
+        # A candidate with a non-finite output is rejected (inf, never NaN, so that the search can replace it);
+        # leaving out these inputs would lower its fitness
+        if not use_original_l2_for_classification and not (finite.all() and np.isfinite(fitness)):
+            fitness = float('inf')
+
         if use_original_l2_for_classification:
             return result(fitness, n_pos, n_mid, n_neg, n_col)
         self._fitness_eval_counter += 1

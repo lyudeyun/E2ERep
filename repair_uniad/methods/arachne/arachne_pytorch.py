@@ -268,6 +268,11 @@ class ArachnePyTorch(ArachneBase):
         else:
             fitness = float('inf') if valid_frame_count == 0 else total_l2_error + 10.0 * n_col
 
+        # A candidate with a non-finite output is rejected (inf, never NaN, so that the search can replace it);
+        # leaving out these inputs would lower its fitness
+        if not use_original_l2_for_classification and not (finite.all() and np.isfinite(fitness)):
+            fitness = float('inf')
+
         if not use_original_l2_for_classification:
             mean_l2 = total_l2_error / valid_frame_count if valid_frame_count > 0 else float('inf')
             print(f"[fitness-debug] fitness={fitness:.6f} total_l2={total_l2_error:.6f} mean_l2={mean_l2:.6f} "
