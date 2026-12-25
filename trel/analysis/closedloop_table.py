@@ -17,23 +17,23 @@ text), as mean +- standard deviation over the runs of an approach. One block of 
 objective, as in the open-loop table; green (red): better (worse) than the original model, darker the farther (one scale per column for both models, by the change relative to the original model; stats.rel_change).
 Every approach, DenseGR too (mini-batches in a random order), gives five different models for each driving model;
 all five are driven.
-Tests (trel/analysis/stats.py, as in ContrRep, GECCO 2024):
+Comparisons (trel/analysis/stats.py):
   per route   each approach against the original model: Wilcoxon signed-rank test of the per-route DS, the mean
               over the approach's runs against the mean over the original model's runs; also Holm-corrected
               ('p_holm') over all approaches with a finished run;
   per run     the approach pairs of the open-loop tests (openloop_table.TEST_PAIRS) under each objective, each
-              approach with itself across the objectives, and each approach against the original model: Mann-Whitney U
-              and A12 of the runs' DS; only with enough runs for a significant result (stats.testable);
-              the control RandPert (no objective; openloop_table.py) against E2ERep and the original model, per run,
-              and per route outside the Holm family of the repair approaches;
+              approach with itself across the objectives, each approach against the original model, and the control
+              RandPert (no objective; openloop_table.py) against E2ERep and the original model: difference of the
+              mean DS with a 95 % t interval, one value per run (its mean over the 44 routes), and the exact tests
+              (stats.compare); only for approaches with all runs. RandPert is outside the Holm family above;
   abilities   per Bench2Drive ability (the scenario types of tools/ability_benchmark.py; a route may count for two),
               the DS and the SR over the ability's routes, mean over the runs, and the share of drives that stop or
               get blocked, collide with a vehicle, or leave their lane. Unlike that script, which checks in CARLA
               whether the car passed the scenario, the whole route counts. Descriptive only, no tests.
   behaviour   per run, from the agent's log (meta/*.json of each route, every 10 ticks, 0.5 s): mean speed, share
-              of time standing still (speed < 0.1 m/s), share of time braking, and mean planned (desired) speed;
-              the standstill at the end of an unfinished route is left out; and Comf (above). Runs already in the
-              previous summary (same folder) are not read again. Descriptive only, no tests.
+              of time standing still (|speed| < 0.1 m/s; the speedometer is negative in reverse), share of time braking, and mean planned (desired) speed;
+              the standstill at the end of a route is left out, unless the car never moved; and Comf (above). Runs already in the
+              previous summary (same folder, same BEHAVIOUR_VERSION) are not read again. Descriptive only, no tests.
   open loop vs closed loop   Spearman correlation, over all repaired models with a finished run (the control
               RandPert is no repair and is left out of this and of all analyses that pool the repaired models), of the open-loop
               test metrics of the model (trel/results/openloop/openloop_summary.json, run k of the approach)
@@ -59,11 +59,12 @@ from multiprocessing import Pool
 from pathlib import Path
 
 import numpy as np
-from scipy.stats import spearmanr
+from scipy.stats import rankdata, spearmanr
 
 import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from trel.analysis.stats import compare, holm, per_route, rel_change, shade, testable  # noqa: E402
+sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'leaderboard')]
+from trel.analysis.stats import compare, describe, holm, per_route, rel_change, shade  # noqa: E402
+from leaderboard.utils.checkpoint_tools import not_driven  # noqa: E402
 from tools.efficiency_smoothness_benchmark import seg_compute_comfort_metric  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
@@ -81,14 +82,14 @@ STOPPED = ('Failed - Stopped after standing still', 'Failed - Agent got blocked'
 VAD_BLOCKS = [
     ('\\fitnessConTwo / \\lossConTwo', [
         ('E2ERep', '\\ourtool', 'e2erep_vad_base'),
-        ('RandomRep', 'RandomRep', 'randomrep_vad_base'),
+        ('RandomRep', 'RandRep', 'randomrep_vad_base'),
         ('LGR', 'LGR', 'lgr_vad_base'),
         ('RGR', 'RGR', 'rgr_vad_base'),
         ('LoRA-R', 'LoRA-R', 'lora_vad_base'),
         ('DenseGR', 'DenseGR', 'densegr_vad_base')]),
     ('\\lossVAD', [
         ('E2ERep-V', '\\ourtool', 'e2erep_vadloss_vad_base'),
-        ('RandomRep-V', 'RandomRep', 'randomrep_vadloss_vad_base'),
+        ('RandomRep-V', 'RandRep', 'randomrep_vadloss_vad_base'),
         ('LGR-V', 'LGR', 'lgr_vadloss_vad_base'),
         ('RGR-V', 'RGR', 'rgr_vadloss_vad_base'),
         ('LoRA-R-V', 'LoRA-R', 'lora_vadloss_vad_base'),
@@ -123,7 +124,7 @@ def run_routes(run_dir, batch):
     for f in glob.glob(str(run_dir / 'g*' / 'result.json')):
         for rec in json.load(open(f))['_checkpoint']['records']:
             rid = rec['route_id'].split('_')[1]
-            if any(s in rec['status'] for s in ('Simulation crashed', 'Agent crashed', "couldn't be set up")):
+            if not_driven(rec['status']):
                 print(f"{run_dir.parent.name}/{run_dir.name}: route {rid} not driven ({rec['status']})")
             elif rid in batch:
                 out[rid] = rec
@@ -327,14 +328,15 @@ def comfort(route_dir):
     return 100.0 * seg_compute_comfort_metric(**{f: np.array([v[f] for v in data.values()]) for f in fields})
 
 
+BEHAVIOUR_VERSION = 2   # raise it when run_behaviour changes, so that all runs are read again (2: |speed|, 2026-12-24)
+
+
 def run_behaviour(job):
     """(key, run, {'dir', 'speed', 'still', 'brake', 'planned', 'comf'}): means over the routes of one run (see the
     module docstring)."""
-    key, name, run_dir, batch, saves, prev = job
+    key, name, run_dir, saves = job
     comf = st.mean(c for c in (comfort(next(iter(glob.glob(str(REPO / run_dir / 'g*' / s))), None))
                                for s in saves.values()) if c is not None)
-    if prev:                                           # the rest is in the previous summary
-        return key, name, {**prev, 'comf': comf}
     per = []
     for s in saves.values():                           # the folder of the scored attempt of each route
         d = next(iter(glob.glob(str(REPO / run_dir / 'g*' / s))), None)
@@ -348,13 +350,13 @@ def run_behaviour(job):
                 continue
             frames.append((m['speed'], m['brake'], m.get('desired_speed', 0.0)))
         n = len(frames)
-        while n > 0 and frames[n - 1][0] < 0.1:        # the final standstill of an unfinished route
+        while n > 0 and abs(frames[n - 1][0]) < 0.1:   # the final standstill
             n -= 1
-        frames = frames[:n] or frames
+        frames = frames[:n] or frames                  # a car that never moved stood still all the time
         if frames:
-            per.append([st.mean(x[0] for x in frames), st.mean(x[0] < 0.1 for x in frames),
+            per.append([st.mean(x[0] for x in frames), st.mean(abs(x[0]) < 0.1 for x in frames),
                         st.mean(x[1] > 0 for x in frames), st.mean(x[2] for x in frames)])
-    return key, name, {'dir': run_dir, 'saves': saves, 'comf': comf, **{m: st.mean(v[i] for v in per) for i, m in
+    return key, name, {'version': BEHAVIOUR_VERSION, 'dir': run_dir, 'saves': saves, 'comf': comf, **{m: st.mean(v[i] for v in per) for i, m in
                                                         enumerate(('speed', 'still', 'brake', 'planned'))}}
 
 
@@ -364,11 +366,11 @@ def behaviour(summary, old):
     for key, runs in summary['approaches'].items():
         for name, r in runs.items():
             prev = old.get(key, {}).get(name)
-            prev = prev if prev and prev['dir'] == r['dir'] and prev.get('saves') == r['route_save'] else None
-            if prev and 'comf' in prev:
+            if prev and prev.get('version') == BEHAVIOUR_VERSION and prev['dir'] == r['dir'] \
+                    and prev.get('saves') == r['route_save']:
                 out.setdefault(key, {})[name] = prev
-            else:                                      # a new run, or one without Comf (only that is read)
-                jobs.append((key, name, r['dir'], set(summary['routes']), r['route_save'], prev))
+            else:
+                jobs.append((key, name, r['dir'], r['route_save']))
     if jobs:
         print(f'reading the agent logs of {len(jobs)} runs ...', flush=True)
         with Pool(8) as pool:
@@ -390,12 +392,22 @@ CLOSEDLOOP_METRICS = {'ds': 'DS', 'sr': 'SR', 'eff': 'Eff', 'comf': 'Comf'}   # 
 
 def correlate(out, name, keys, x, y):
     """Spearman correlation of x and y, one value per repaired model of the approaches keys, over all models and
-    without the random-weight controls; printed and stored in out."""
+    without the random-weight controls; and within the approaches (and objectives): the ranks are taken inside each
+    approach and centred, so differences between approaches do not count. Descriptive: the models of an approach are
+    not independent of each other. Printed and stored in out."""
     for label, keep in (('', [True] * len(keys)), (', no controls', [not k.startswith(RANDOM_CONTROLS) for k in keys])):
         if sum(keep) >= 3:
             rho, p = spearmanr([a for a, k in zip(x, keep) if k], [b for b, k in zip(y, keep) if k])
             out[f'Spearman {name}{label}'] = {'rho': float(rho), 'p': float(p), 'models': sum(keep)}
             print(f'Spearman over {sum(keep)} models, {name}{label}: rho = {rho:+.2f}, p = {p:.4f}')
+    groups = [[i for i, k in enumerate(keys) if k == g] for g in dict.fromkeys(keys)]
+    groups = [g for g in groups if len(g) > 2]
+    if groups:
+        rx, ry = (np.concatenate([rankdata([v[i] for i in g]) - (len(g) + 1) / 2 for g in groups]) for v in (x, y))
+        if rx.any() and ry.any():
+            rho = float((rx * ry).sum() / np.sqrt((rx ** 2).sum() * (ry ** 2).sum()))
+            out[f'Spearman {name}, within approaches'] = {'rho': rho, 'models': len(rx)}
+            print(f'Spearman within the approaches ({len(rx)} models), {name}: rho = {rho:+.2f}')
 
 
 def openloop_points(summary, model):
@@ -541,31 +553,6 @@ def transfer(summary, model):
     for k in sorted(cases, key=int):
         print(f"route {k} ({summary['scenario'][k]}, original passes {succ[k]}/{len(orig)}): "
               + ', '.join(f'{a} {v}' for a, v in cases[k].items()))
-
-    # rows of tab:routes: per approach the mean over its runs of the routes lost (and of these with a collision),
-    # gained and passed among the unstable ones
-    n = {g: len(v) for g, v in groups.items()}
-    lines = [f"& \\multicolumn{{5}}{{c}}{{Broken (of {n['stable success']})}} & Fixed & Unstable \\\\",
-             '\\cmidrule(lr){2-6}',
-             f"Approach & All & Collision & Vehicle & Static & Pedestrian & (of {n['stable failure']}) "
-             f"& (of {n['unstable']}) \\\\", '\\midrule',
-             f"\\origModel & -- & -- & -- & -- & -- & -- & {ous:.1f} \\\\"]
-    for heading, block in [(f'Objective {h}', b) for h, b in model['blocks']] + [('No objective (control)', [model['control']])]:
-        b = [(label, key) for key, label, _ in block if key in out['routes']]
-        if not b:
-            continue
-        lines += ['\\midrule', f'\\multicolumn{{8}}{{@{{}}l}}{{\\textit{{{heading}}}}} \\\\']
-        for label, key in b:
-            if key.startswith('LoRA-R'):              # a light rule between repair of selected weights and fine-tuning, as in tab:openloop
-                lines.append('\\tbFamilyRule')
-            m = out['routes'][key]
-            lines.append(f"{label} & {m['lost']:.1f} & {m['lost collision']:.1f} & "
-                         + ' & '.join(f"{m['lost ' + c]:.1f}" for c in COLLISIONS)
-                         + f" & {m['gained']:.1f} & {m['unstable success']:.1f} \\\\")
-    table = TABLES / f"closedloop_routes{model['suffix'] or '_vad'}.tex"
-    table.parent.mkdir(parents=True, exist_ok=True)
-    table.write_text('% generated by trel/analysis/closedloop_table.py; do not edit by hand\n' + '\n'.join(lines) + '\n')
-    print(f'route table rows: {table}')
     return out
 
 
@@ -589,12 +576,12 @@ def tests(summary, model):
     pairs = [(a + s, b + s) for s in ('', lk) for a, b in TEST_PAIRS] + \
             [(k + lk, k) for k, _, _ in model['blocks'][0][1]] + \
             [(k, 'Original') for _, block in model['blocks'] for k, _, _ in block] + \
-            [('E2ERep', CONTROL), (CONTROL, 'Original')]     # once the original has enough runs (testable)
+            [('E2ERep', CONTROL), (CONTROL, 'Original')]
     for a, b in pairs:
-        if testable(len(ap.get(a, {})), len(ap.get(b, {}))):
-            out[f'{a} vs {b}: DS'] = t = compare([r['ds'] for r in ap[a].values()], [r['ds'] for r in ap[b].values()])
-            print(f"{a + ' vs ' + b:28s} DS: p = {t['p']:.4f}, A12 = {t['A12']:.2f}"
-                  + (f" ({t['strength']})" if t['strength'] else ''))
+        x, y = ({int(re.search(r'(\d+)$', n)[1]): r['ds'] for n, r in ap.get(k, {}).items()} for k in (a, b))
+        if t := compare(a, b, x, y, True):
+            out[f'{a} vs {b}: DS'] = t
+            print(describe(f'{a} vs {b}: DS', t))
     # open loop vs closed loop, one point per repaired model (run k of the approach in both)
     if model['openloop'].exists():
         trip = openloop_points(summary, model)
@@ -603,6 +590,14 @@ def tests(summary, model):
             for m in [m for m in OPENLOOP_METRICS if all(m in o for o, _ in pts)]:
                 for c, label in CLOSEDLOOP_METRICS.items():
                     correlate(out, f'{m} vs {label}', keys, [o[m] for o, _ in pts], [r[c] for _, r in pts])
+        corr = [('L2 error at 3\\,s', 'l2_3'), ('Colliding inputs', 'tcol'), ('Repaired inputs', 'repaired'), ('Change in plan', 'dev')]
+        kinds = ['', ', no controls', ', within approaches']
+        rho = lambda m, c, k: out.get(f'Spearman {m} vs {c}{k}')  # noqa: E731
+        lines = [f'{label} & ' + ' & '.join(f"${rho(m, c, k)['rho']:.2f}$" if rho(m, c, k) else '--'
+                                            for k in kinds for c in ('DS', 'SR')) + ' \\\\' for label, m in corr]
+        table = TABLES / f"closedloop_correlations{model['suffix'] or '_vad'}.tex"
+        table.write_text('% generated by trel/analysis/closedloop_table.py; do not edit by hand\n' + '\n'.join(lines) + '\n')
+        print(f'correlation table rows: {table}')
     return out
 
 

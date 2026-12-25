@@ -16,20 +16,14 @@ E2ERep and the gradient techniques are measured identically:
                 model that are no longer negative; Broken, its other inputs (positive or neutral) that become negative.
 The table has one block per objective: fit_ERC / L_ERC and the training loss of the model, L_VAD or
 L_UniAD (a technique shows -- until it has --min-runs finished runs).
-Tests on the test frames (L2 error at 3 s and #colls, the metrics of the conference version; in the table also the
-driving score in closed loop, from closedloop_table.py), under each objective each technique
-against E2ERep, LGR against RGR, RGR against RandomRep and LoRA-R against LGR, each technique with itself
-across the objectives, and E2ERep against the control RandPert (random changes of the weights E2ERep localised, as
-large per layer as its changes; trel/repair/techniques.randpert), which has no objective and stands in the columns
-of fit_ERC, as in ContrRep (GECCO 2024): the two-sided Mann-Whitney U test at alpha = 0.05, exact (all
-re-labellings of the runs enumerated, so ties are handled), and the Vargha-Delaney A12 with Kitchenham et al.'s
-categories of its distance from 0.5 (negligible < 0.056, small < 0.138, medium < 0.214, large otherwise). All
-comparisons are unpaired, also of runs that share their weights (run k of LGR repairs the weights that run k of
-E2ERep localised, run k of RandomRep searches the random weights of run k of RGR).
-Every technique is tested, DenseGR too: with mini-batches in a random order, its runs return different models
-(the batch size is chosen on the selection dataset with the learning rate). The run folders may carry the batch
-size (e.g. LGR_bs256_1). With the full batch DenseGR is deterministic: runs that return the same model count once,
-so it has no standard deviation and no tests.
+Comparisons on the test frames (L2 error at 3 s and #colls, the metrics of the conference version; in the tables also
+the driving score in closed loop, from closedloop_table.py): the pairs of TEST_GROUPS under each objective, each
+approach with itself across the objectives, and E2ERep against the control RandPert (random changes of the weights
+E2ERep localised, as large per layer as its changes; trel/repair/techniques.randpert), which has no objective and is
+compared under fit_ERC. The paper shows the differences of the means over the runs with pointwise 95 % t intervals
+(fig:differences) and the driving score of every run (fig:runs); the appendix has all numbers, with, for matched runs
+(trel/analysis/stats.matched), the runs in which the first approach is better, else A12, and the exact tests.
+The run folders may carry the batch size (e.g. LGR_bs256_1).
 
   python trel/analysis/openloop_table.py            # writes the files below and prints a summary
   python trel/analysis/openloop_table.py --model UniAD  # the same for UniAD, in files with the suffix _uniad
@@ -40,7 +34,8 @@ The rows of the table end with the closed-loop columns (driving score, route com
 rate), which closedloop_table.py stores in trel/results/closed_loop/closedloop_batch1_summary[_uniad].json; --
 while an approach has no finished closed-loop run.
 Outputs: trel/results/openloop/openloop_summary.json, ISSRE_2026_TRel_FT/tables/openloop_rows_{vad,uniad}.tex (tab:openloop)
-and ISSRE_2026_TRel_FT/tables/openloop_tests_rows_{vad,uniad}.tex (tab:tests: the tests in the notation of ContrRep)
+and ISSRE_2026_TRel_FT/tables/openloop_tests_rows_{vad,uniad}.tex (tab:tests); figures/differences.pdf
+(fig:differences) and figures/driving_scores.pdf (fig:runs), each for both models
 """
 import glob
 import json
@@ -60,11 +55,12 @@ from repair_common.frame_cache import (evaluate_uniad_planner, evaluate_vad_plan
                                        load_vad_decoder, occ_pack_path)
 from trel.repair.cache import load_frames  # noqa: E402
 from trel.repair.losses import training_loss  # noqa: E402
-from trel.analysis.stats import compare, rel_change, shade, test_mark  # noqa: E402
+from trel.analysis.stats import cells as difference_cells, compare, describe, rel_change, shade  # noqa: E402
 
 RESULTS = REPO / 'trel/results/openloop'
 # the folder of the paper, or trel/results/tables if it does not exist
 TABLES = (REPO / 'ISSRE_2026_TRel_FT' if (REPO / 'ISSRE_2026_TRel_FT').is_dir() else REPO / 'trel/results') / 'tables'
+FIGURES = TABLES.parent / 'figures'
 CLOSED_LOOP = REPO / 'trel/results/closed_loop'
 CLOSED_LOOP_COLUMNS = 4                 # DS, RC, IP, SR (closedloop_table.COLUMNS)
 COLLISION_WEIGHT = 10.0
@@ -73,7 +69,7 @@ COLLISION_WEIGHT = 10.0
 VAD_BLOCKS = [
     ('\\fitnessConTwo / \\lossConTwo', [
         ('E2ERep', '\\ourtool', 'e2erep_vad_base/VAD_base_REP_VAL_*_[0-9]'),
-        ('RandomRep', 'RandomRep', 'randomrep_vad_base/VAD_base_REP_VAL_*_givenW_*_[0-9]'),
+        ('RandomRep', 'RandRep', 'randomrep_vad_base/VAD_base_REP_VAL_*_givenW_*_[0-9]'),
         ('LGR', 'LGR', 'lgr_vad_base/LGR*_[0-9]'),
         ('RGR', 'RGR', 'rgr_vad_base/RGR*_[0-9]'),
         ('LoRA-R', 'LoRA-R', 'lora_vad_base/LoRA-R*_[0-9]'),       # rank chosen on the selection dataset
@@ -81,7 +77,7 @@ VAD_BLOCKS = [
     # RQ3: the training loss of VAD (fitness vad of E2ERep's DE, objective vad of trel/repair/training.py)
     ('\\lossVAD', [
         ('E2ERep-V', '\\ourtool', 'e2erep_vadloss_vad_base/VAD_base_REP_VAL_*_[0-9]'),
-        ('RandomRep-V', 'RandomRep', 'randomrep_vadloss_vad_base/VAD_base_REP_VAL_*_givenW_*_[0-9]'),
+        ('RandomRep-V', 'RandRep', 'randomrep_vadloss_vad_base/VAD_base_REP_VAL_*_givenW_*_[0-9]'),
         ('LGR-V', 'LGR', 'lgr_vadloss_vad_base/LGR_vad*_[0-9]'),
         ('RGR-V', 'RGR', 'rgr_vadloss_vad_base/RGR_vad*_[0-9]'),
         ('LoRA-R-V', 'LoRA-R', 'lora_vadloss_vad_base/LoRA-R*_vad*_[0-9]'),
@@ -90,14 +86,14 @@ VAD_BLOCKS = [
 UNIAD_BLOCKS = [
     ('\\fitnessConTwo / \\lossConTwo', [
         ('E2ERep', '\\ourtool', 'e2erep_uniad_base/UniAD_base_REP_VAL_*_[0-9]'),
-        ('RandomRep', 'RandomRep', 'randomrep_uniad_base/UniAD_base_REP_VAL_*_givenW_*_[0-9]'),
+        ('RandomRep', 'RandRep', 'randomrep_uniad_base/UniAD_base_REP_VAL_*_givenW_*_[0-9]'),
         ('LGR', 'LGR', 'uniad/lgr_uniad_base/LGR*_[0-9]'),
         ('RGR', 'RGR', 'uniad/rgr_uniad_base/RGR*_[0-9]'),
         ('LoRA-R', 'LoRA-R', 'uniad/lora_uniad_base/LoRA-R*_[0-9]'),
         ('DenseGR', 'DenseGR', 'uniad/densegr_uniad_base/DenseGR*_[0-9]')]),
     ('\\lossUniAD', [
         ('E2ERep-U', '\\ourtool', 'e2erep_uniadloss_uniad_base/UniAD_base_REP_VAL_*_[0-9]'),
-        ('RandomRep-U', 'RandomRep', 'randomrep_uniadloss_uniad_base/UniAD_base_REP_VAL_*_givenW_*_[0-9]'),
+        ('RandomRep-U', 'RandRep', 'randomrep_uniadloss_uniad_base/UniAD_base_REP_VAL_*_givenW_*_[0-9]'),
         ('LGR-U', 'LGR', 'uniad/lgr_uniadloss_uniad_base/LGR_uniad*_[0-9]'),
         ('RGR-U', 'RGR', 'uniad/rgr_uniadloss_uniad_base/RGR_uniad*_[0-9]'),
         ('LoRA-R-U', 'LoRA-R', 'uniad/lora_uniadloss_uniad_base/LoRA-R*_uniad*_[0-9]'),
@@ -131,7 +127,6 @@ def table_blocks(model):
 
 
 TEST_KEYS = ['l2_3', 'tcol']       # the two metrics of the conference version: L2 error at 3 s and #colls
-HIGHER_IS_BETTER = set()
 KEYS = ['dfit', 'dloss', 'rl2', 'rcol', 'l2_1', 'l2_2', 'l2_3', 'col_1', 'col_2', 'col_3', 'tcol', 'repaired', 'broken']
 SHOWN = [k for k in KEYS if k not in ('l2_1', 'l2_2', 'col_1', 'col_2', 'col_3')]  # columns: the conference metrics
 
@@ -285,10 +280,6 @@ def evaluate(results, min_runs, model_name, dev, only=None):
                          'repaired': sum(1 for i in neg0 if cat[i] != 'neg'),
                          'broken': sum(1 for i in ok0 if cat[i] == 'neg'),
                          'dev': float(np.linalg.norm(plans(t_rec, tv) - plans0, axis=-1).mean())})
-            if any(all(rows[-1][k] == r0[k] for k in KEYS) for r0 in rows[:-1]):
-                print(f'{key}: {run.name} is the same model as an earlier run (a deterministic technique), left out')
-                rows.pop()
-                continue
             print(f'{key:12s} {run.name}: ' + ', '.join(f'{k} {rows[-1][k]:.4g}' for k in KEYS), flush=True)
         summary['techniques'][key] = rows
     return summary
@@ -358,13 +349,13 @@ def report(summary, summary_file, model):
     pairs = [(a + s, b + s) for s in ('', model['loss_key']) for a, b in TEST_PAIRS]
     pairs += [(k + model['loss_key'], k) for k, _, _ in blocks[0][1]]
     pairs += [(a + model['loss_key'], b + model['loss_key']) for a, b in FULLFT_PAIRS] + RANDPERT_PAIRS
+    number = lambda r: int(re.search(r'_(\d+)$', r['run'])[1])  # noqa: E731
     for a, b in pairs:
         ra, rb = summary['techniques'].get(a, []), summary['techniques'].get(b, [])
-        if len(ra) < 2 or len(rb) < 2:
-            continue
-        for k in TEST_KEYS:
-            x, y = [r[k] for r in ra], [r[k] for r in rb]
-            tests[f'{a} vs {b}: {k}'] = compare(x, y)
+        for k in TEST_KEYS:                            # both metrics: lower is better
+            t = compare(a, b, {number(r): r[k] for r in ra}, {number(r): r[k] for r in rb}, False)
+            if t:
+                tests[f'{a} vs {b}: {k}'] = t
     summary['tests'] = tests
     # change of the parts of both objectives on the repair split, mean over the runs (%), e.g. Section sec:why
     p0 = summary['original']['repair_parts']
@@ -376,7 +367,7 @@ def report(summary, summary_file, model):
             print(f'{key:12s} parts on D_rep: ' + '  '.join(f'{k} {v:+.1f}%' for k, v in ch.items()))
     summary_file.write_text(json.dumps(summary, indent=1))
     for name, t in tests.items():
-        print(f"{name:45s} p = {t['p']:.4f}, A12 = {t['A12']:.2f}" + (f" ({t['strength']})" if t['strength'] else ''))
+        print(describe(name, t))
 
     # LaTeX rows of tab:openloop, with the closed-loop cells of closedloop_table.py
     cl_file = CLOSED_LOOP / f"closedloop_batch1_summary{model['suffix']}.json"
@@ -434,72 +425,185 @@ def report(summary, summary_file, model):
     table.parent.mkdir(parents=True, exist_ok=True)
     table.write_text('% generated by trel/analysis/openloop_table.py; do not edit by hand\n' + '\n'.join(lines) + '\n')
     print(f'table rows: {table}')
-    tests_table(tests, model)
+    comparison_tables(summary_file)
+    comparison_figures(summary_file)
 
 
-# rows of tab:tests: the compared approaches (left vs right), under each objective, and each approach with
-# itself across the objectives; the metrics on the test frames, with the direction in which they are better
 # approach pairs of the tests, by research question; in each pair the approach on the left has the property that
 # the question asks about (gradient descent, localised weights, whole layers)
-TEST_GROUPS = [('RQ1: gradient descent vs DE on localised weights', [('LGR', 'E2ERep')]),
+TEST_GROUPS = [('RQ1: gradient descent vs DE on the same weights', [('LGR', 'E2ERep'), ('RGR', 'RandomRep')]),
                ('RQ2.a: localised vs random weights', [('E2ERep', 'RandomRep'), ('LGR', 'RGR')]),
                ('RQ2.b: whole layers vs localised weights', [('LoRA-R', 'LGR'), ('DenseGR', 'LGR')])]
-# Retain supplementary tests in the saved summary, outside the paper's RQ comparisons.
+# also in the saved summary, outside the paper's comparisons
 TEST_PAIRS = [p for _, group in TEST_GROUPS for p in group] + [
-    ('RGR', 'RandomRep'), ('LoRA-R', 'E2ERep'), ('DenseGR', 'E2ERep')]
+    ('LoRA-R', 'E2ERep'), ('DenseGR', 'E2ERep')]
 # pairs under one objective only: FullFT is used only with the training loss (no results so far, --), and RandPert
-# has no objective and changes the weights that E2ERep localised as much as E2ERep with fit_ERC, so it stands in the
-# columns of fit_ERC
+# has no objective and changes the weights that E2ERep localised as much as E2ERep with fit_ERC, so it is
+# compared under fit_ERC
 FULLFT_PAIRS = [('FullFT', 'DenseGR')]
 RANDPERT_PAIRS = [('E2ERep', 'RandPert')]
 
 
-def tests_table(tests, model):
-    """LaTeX rows of tab:tests from the tests of report(), with, per objective, the test of the driving score in
-    closed loop (Mann-Whitney U and A12 over the runs; closedloop_table.py, key '<a> vs <b>: DS'); -- while there
-    are too few finished closed-loop runs for a significant result (stats.testable)."""
-    blocks = model['blocks']
-    label = {'FullFT': 'FullFT', 'RandPert': 'RandPert', **{key: lab for key, lab, _ in blocks[0][1]}}
-    cl_file = CLOSED_LOOP / f"closedloop_batch1_summary{model['suffix']}.json"
-    tests = {**tests, **(json.loads(cl_file.read_text()).get('tests', {}) if cl_file.exists() else {})}
-    keys = [(k, k in HIGHER_IS_BETTER) for k in TEST_KEYS] + [('DS', True)]       # DS: higher is better
-    width = 2 * len(keys) + 1
-    heading = lambda text: f'\\multicolumn{{{width}}}{{@{{}}l}}{{\\textit{{{text}}}}} \\\\'  # noqa: E731
-    lines = []
-    for i, (title, group) in enumerate(TEST_GROUPS):
-        if i and title[:3] != TEST_GROUPS[i - 1][0][:3]:
-            lines.append('\\midrule')                # a rule between research questions, a gap within one
-        elif i:
-            lines.append('\\addlinespace[3pt]')
-        lines.append(heading(title))
-        lines += [f'{label[a]} vs {label[b]} & ' + ' & '.join(
-            test_mark(tests.get(f'{a}{s} vs {b}{s}: {k}'), up) for s in ('', model['loss_key']) for k, up in keys)
-            + ' \\\\' for a, b in group]
-    lk, empty = model['loss_key'], ' &' * len(keys)
-    lines += ['\\addlinespace[3pt]', heading('RQ2.c: beyond the planning head')]
-    lines += [f'{label[a]} vs {label[b]}{empty} & ' + ' & '.join(test_mark(tests.get(f'{a}{lk} vs {b}{lk}: {k}'), up)
-                                                                for k, up in keys) + ' \\\\' for a, b in FULLFT_PAIRS]
-    # RQ3: each approach with the training loss against itself with fit_ERC (in the columns of fit_ERC)
-    lines += ['\\midrule', heading(f"RQ3: {model['loss']} vs \\fitnessConTwo, each approach")]
-    lines += [f'{lab} & ' + ' & '.join(test_mark(tests.get(f"{key}{lk} vs {key}: {k}"), up)
-                                       for k, up in keys)
-              + empty + ' \\\\' for key, lab, _ in blocks[0][1]]
-    lines += ['\\midrule', heading('RQ4: optimised vs random change')]
-    lines += [f'{label[a]} vs {label[b]} & ' + ' & '.join(test_mark(tests.get(f'{a} vs {b}: {k}'), up) for k, up in keys)
-              + empty + ' \\\\' for a, b in RANDPERT_PAIRS]
-    # closed loop: the driving score of each approach against the original model (no open-loop test: the original model
-    # is deterministic, so its runs would all be the same; its closed-loop runs differ, CARLA is not deterministic)
-    lines += ['\\midrule', heading('Closed loop: against \\origModel, driving score')]
-    lines += [f'{lab} vs \\origModel & ' + ' & '.join(
-        test_mark(tests.get(f'{key}{s} vs Original: DS'), True) if k == 'DS' else '' for s in ('', model['loss_key'])
-        for k, _ in keys) + ' \\\\' for key, lab, _ in blocks[0][1]]
-    ds = lambda key: test_mark(tests.get(f'{key} vs Original: DS'), True)  # noqa: E731
-    lines += [f"FullFT vs \\origModel{empty}{' &' * len(keys)} {ds('FullFT' + lk)} \\\\",
-              f"RandPert vs \\origModel{' &' * len(keys)} {ds('RandPert')}{empty} \\\\"]
-    table = TABLES / f"openloop_tests_rows{model['suffix'] or '_vad'}.tex"
-    table.parent.mkdir(parents=True, exist_ok=True)
-    table.write_text('% generated by trel/analysis/openloop_table.py; do not edit by hand\n' + '\n'.join(lines) + '\n')
-    print(f'test table rows: {table}')
+def comparisons(model):
+    """The comparisons of the tables: [(heading, [(approaches, objective, first key, second key)])]; those with the
+    original model follow in comparison_tables."""
+    label = {'FullFT': 'FullFT', 'RandPert': 'RandPert', **{key: lab for key, lab, _ in model['blocks'][0][1]}}
+    lk = model['loss_key']
+    names = ('ERC', ''), ('TL', lk)                    # the subscripts of the paper
+    out = [(title, [(f'{label[a]} $-$ {label[b]}', o, a + s, b + s) for a, b in group for o, s in names])
+           for title, group in TEST_GROUPS]
+    out.append(('RQ2.c: beyond the planning head', [(f'{label[a]} $-$ {label[b]}', 'TL', a + lk, b + lk) for a, b in FULLFT_PAIRS]))
+    out.append(('RQ3: training loss vs conference objective, each approach',
+                [(lab, 'TL $-$ ERC', key + lk, key) for key, lab, _ in model['blocks'][0][1]]))
+    out.append(('RQ4: optimised vs random change', [(f'{label[a]} $-$ {label[b]}', 'ERC', a, b) for a, b in RANDPERT_PAIRS]))
+    return out
+
+
+def saved_tests(summary_file, model):
+    """The compare() results of a model saved by this script and by closedloop_table.py, and its closed-loop runs."""
+    files = [summary_file.parent / f"openloop_summary{model['suffix']}.json",
+             CLOSED_LOOP / f"closedloop_batch1_summary{model['suffix']}.json"]
+    saved = [json.loads(f.read_text()) if f.exists() else {} for f in files]
+    return {k: t for d in saved for k, t in d.get('tests', {}).items() if 'diff' in t}, saved[1].get('approaches', {})
+
+
+def comparison_tables(summary_file):
+    """LaTeX rows of tab:tests, one file per model, from the saved summaries; -- while an approach is incomplete."""
+    digits = {**dict(zip(TEST_KEYS, (3, 1))), 'DS': 1}
+    for model in MODELS.values():
+        tests, _ = saved_tests(summary_file, model)
+        lines = []
+        for title, rows in comparisons(model):
+            lines += ['\\midrule'] * bool(lines) + [f'\\multicolumn{{14}}{{@{{}}l}}{{\\textit{{{title}}}}} \\\\']
+            lines += [' & '.join([text, objective] + [c for k in digits for c in difference_cells(tests.get(f'{a} vs {b}: {k}'), digits[k])])
+                      + ' \\\\' for text, objective, a, b in rows]
+        # closed loop only (in open loop the original model is deterministic, tab:openloop shows its value): the two
+        # objectives side by side
+        lines += ['\\midrule', '\\multicolumn{2}{@{}l}{\\textit{Driving score against \\origModel}} & '
+                  '\\multicolumn{4}{c}{\\textit{ERC}} & \\multicolumn{4}{c}{\\textit{TL}} & \\multicolumn{4}{c}{} \\\\']
+        lines += [f'{lab} $-$ \\origModel & & '
+                  + ' & '.join(c for s in ('', model['loss_key']) for c in difference_cells(tests.get(f'{key + s} vs Original: DS'), 1))
+                  + ' & & & & \\\\' for key, lab, _ in model['blocks'][0][1]]
+        table = TABLES / f"openloop_tests_rows{model['suffix'] or '_vad'}.tex"
+        table.parent.mkdir(parents=True, exist_ok=True)
+        table.write_text('% generated by trel/analysis/openloop_table.py; do not edit by hand\n' + '\n'.join(lines) + '\n')
+        print(f'comparison rows: {table}')
+
+
+def comparison_figures(summary_file):
+    """fig:differences, the differences of RQ1, RQ2.a, RQ2.b and RQ3 with their 95 % intervals (to the right the first
+    approach is better, so the axes of the open-loop metrics are reversed; one scale per panel), and fig:runs, the
+    driving score of every run with the difference from the original model. RandPert is in the tables only: its
+    differences are several times larger and would hide the others. Incomplete comparisons are left out."""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    ink, muted, grid = '#191919', '#666666', '#d9d9d9'
+    style = {'ERC': ('#257de0', 'o', 3.8), 'TL': ('#f47230', 's', 3.8), 'TL $-$ ERC': ('#444444', 'D', 3.4)}
+    # the order of the paper: UniAD before VAD
+    models = [(name, MODELS[name], *saved_tests(summary_file, MODELS[name])) for name in ('UniAD', 'VAD')]
+    approaches = [key for key, _, _ in MODELS['VAD']['blocks'][0][1]]
+    minus = lambda text: text.replace('-', '\u2212')  # noqa: E731
+    name_of = lambda key: key.replace('RandomRep', 'RandRep')  # noqa: E731  (its name in the paper)
+    # the font of the paper's other figures; sizes in pt, drawn at the full text width
+    rc = {'font.family': 'serif', 'font.serif': ['Liberation Serif', 'DejaVu Serif'], 'mathtext.fontset': 'stix', 'font.size': 7.5,
+          'axes.linewidth': 0.5, 'pdf.fonttype': 42, 'xtick.major.width': 0.5, 'xtick.major.size': 2, 'xtick.labelsize': 7,
+          'ytick.major.size': 0, 'ytick.labelsize': 7, 'xtick.major.pad': 2, 'axes.axisbelow': True, 'axes.spines.top': False,
+          'axes.spines.right': False, 'axes.spines.left': False, 'grid.color': grid, 'grid.linewidth': 0.35}
+    FIGURES.mkdir(parents=True, exist_ok=True)
+    with plt.rc_context(rc):
+        # rows: (y, label, [(objective, offset, first key, second key)]), the keys without the suffix of the training loss
+        rows, heads, y = [], [], 0.0
+        for title, group in TEST_GROUPS:
+            heads.append((y, title.split(':')[0]))
+            for a, b in group:
+                rows.append((y, f'{name_of(a)} \u2212 {name_of(b)}', [('ERC', -0.17, a, b), ('TL', 0.17, a, b)]))
+                y += 1
+            y += 0.5
+        heads.append((y, 'RQ3'))
+        for a in approaches:
+            rows.append((y, name_of(a), [('TL $-$ ERC', 0, a, a)]))
+            y += 0.7
+        fig, axes = plt.subplots(1, 6, figsize=(7.16, 3.35), sharey=True)
+        fig.subplots_adjust(left=0.21, right=0.983, top=0.82, bottom=0.1, wspace=0.12)
+        for ax in axes[3:]:                         # a wider gap between the two models
+            box = ax.get_position()
+            ax.set_position([box.x0 + 0.012, box.y0, box.width - 0.004, box.height])
+        for ax in axes[:3]:
+            box = ax.get_position()
+            ax.set_position([box.x0 - 0.004, box.y0, box.width - 0.004, box.height])
+        edges = [-0.6] + [yy - 0.75 for yy, _ in heads[1:]] + [y - 0.2]
+        for m, (name, model, tests, _) in enumerate(models):
+            for ax, k, title in zip(axes[3 * m:], (*TEST_KEYS, 'DS'), ('L2 error (m)', '#colls', 'Driving score')):
+                reach = 0
+                for yy, _, items in rows:
+                    for objective, offset, a, b in items:
+                        lk = model['loss_key']
+                        first, second = {'ERC': (a, b), 'TL': (a + lk, b + lk)}.get(objective, (a + lk, a))
+                        t = tests.get(f'{first} vs {second}: {k}')
+                        if t is None:
+                            continue
+                        color, marker, size = style[objective]
+                        ax.plot([t['low'], t['high']], [yy + offset] * 2, color=color, lw=1.0, solid_capstyle='butt', zorder=3)
+                        ax.plot(t['diff'], yy + offset, marker, color=color, ms=size, mew=0, zorder=4)
+                        reach = max(reach, abs(t['low']), abs(t['high']))
+                ax.axvline(0, color='#8a8a8a', lw=0.6, zorder=2)
+                reach = 1.12 * reach or 1
+                ax.set_xlim((-reach, reach) if k == 'DS' else (reach, -reach))
+                tick = max((c * 10.0 ** e for e in range(-3, 4) for c in (1, 2, 5) if c * 10.0 ** e <= 0.75 * reach))
+                ax.set_xticks([-tick, 0, tick])
+                ax.xaxis.set_major_formatter(lambda v, _: minus(f'{v:+.3g}') if abs(v) > 1e-9 else '0')
+                if reach == 1:
+                    ax.set_xticks([0])
+                ax.set_title(title, fontsize=7.5, pad=3)
+                ax.set_xlabel('\u2190 worse   better \u2192', fontsize=6.5, color=muted, labelpad=1.5)
+            box = axes[3 * m].get_position(), axes[3 * m + 2].get_position()
+            fig.text((box[0].x0 + box[1].x1) / 2, 0.895, name, ha='center', fontsize=9, weight='bold')
+            fig.add_artist(plt.Line2D([box[0].x0, box[1].x1], [0.882] * 2, color=ink, lw=0.5))
+        axes[0].set_ylim(edges[-1], edges[0])
+        for edge in edges[1:-1]:                    # a thin line between the questions, over the whole width
+            height = axes[0].transData.transform((0, edge))[1] / fig.bbox.height
+            fig.add_artist(plt.Line2D([0.005, axes[-1].get_position().x1], [height] * 2, color='#c8c8c8', lw=0.5))
+        axes[0].set_yticks([r[0] for r in rows], [r[1] for r in rows])
+        for yy, text in heads:
+            axes[0].annotate(text, (0.005, yy), xycoords=('figure fraction', 'data'), weight='bold', va='center')
+        fig.legend(handles=[plt.Line2D([], [], color=c, marker=mk, ms=4, lw=1.3, label={'TL $-$ ERC': 'TL \u2212 ERC (RQ3)'}.get(o, o))
+                            for o, (c, mk, _) in style.items()],
+                   loc='upper center', bbox_to_anchor=(0.59, 1.01), ncols=3, frameon=False, fontsize=7.5, handlelength=1.8, columnspacing=2.5)
+        fig.savefig(FIGURES / 'differences.pdf')
+        plt.close(fig)
+
+        fig, axes = plt.subplots(1, 2, figsize=(7.16, 2.7))
+        fig.subplots_adjust(left=0.115, right=0.85, top=0.925, bottom=0.15, wspace=0.95)
+        scores_of = lambda closed, key: [r['ds'] for r in closed.get(key, {}).values()]  # noqa: E731
+        every = [v for *_, closed in models for key in closed if key != 'RandPert' for v in scores_of(closed, key)]
+        for ax, (name, model, tests, closed) in zip(axes, models):
+            original = scores_of(closed, 'Original')
+            ax.axvspan(min(original), max(original), color='#ececec', lw=0, zorder=0)
+            ax.axvline(st.mean(original), color=muted, ls='--', lw=0.8, zorder=1)
+            entries, right = [(0, 'Original', '$M_{\\mathit{orig}}$', muted)], ax.get_yaxis_transform()
+            for b, (objective, suffix) in enumerate((('ERC', ''), ('TL', model['loss_key']))):
+                start = 1.4 + b * (len(approaches) + 0.4)
+                entries += [(start + i, key + suffix, name_of(key), style[objective][0]) for i, key in enumerate(approaches)]
+                ax.text(-0.41, start, objective, transform=right, weight='bold', va='center')
+            for yy, key, _, color in entries:
+                runs, t = scores_of(closed, key), tests.get(f'{key} vs Original: DS')
+                # on the line of the approach; transparent, so that overlapping scores look darker
+                ax.scatter(runs, [yy] * len(runs), s=14, color=color, alpha=0.6, linewidths=0, zorder=3)
+                if t or key == 'Original':
+                    ax.plot([st.mean(runs)] * 2, [yy - 0.36, yy + 0.36], color=ink, lw=1.1, zorder=4)
+                text = 'Difference from $M_{\\mathit{orig}}$' if key == 'Original' else \
+                    minus(f"{t['diff']:+.1f} [{t['low']:+.1f}, {t['high']:+.1f}]") if t else '\u2013'
+                ax.text(1.02, yy, text, transform=right, va='center', fontsize=7, color=muted if key == 'Original' else ink)
+            ax.set_yticks([e[0] for e in entries], [e[2] for e in entries])
+            ax.set_ylim(entries[-1][0] + 0.6, -0.6)
+            ax.set_xlim(min(every) - 2, max(every) + 2)
+            ax.set_title(name, fontsize=9, weight='bold', pad=4)
+            ax.set_xlabel('\u2190 worse   Driving score   better \u2192', labelpad=2)
+            ax.grid(axis='y')
+        fig.savefig(FIGURES / 'driving_scores.pdf')
+        plt.close(fig)
+    print(f"figures: {FIGURES / 'differences.pdf'}, {FIGURES / 'driving_scores.pdf'}")
 
 
 if __name__ == '__main__':

@@ -14,7 +14,7 @@ change of the mean L2 error at 3 s on the test set relative to the original mode
 when it also has fewer colliding inputs than the original model; the band spans the original model's runs.
 
 And two example routes (fig:cases, VAD): front-camera frames of a run of the original model and of a repaired model on
-each route, with the time and the speed of each frame (CASES).
+each route, with the speed of the car (CASES).
 
   python trel/analysis/closedloop_outcomes.py [--model VAD|UniAD]   (after closedloop_table.py, in b2d_zoo)
 Outputs: ISSRE_2026_TRel_FT/figures/closedloop_outcomes_{vad,uniad}.pdf, closedloop_transfer_{vad,uniad}.pdf,
@@ -32,6 +32,7 @@ CL = REPO / 'trel/results/closed_loop'
 FIG_DIR = (REPO / 'ISSRE_2026_TRel_FT' if (REPO / 'ISSRE_2026_TRel_FT').is_dir() else REPO / 'trel/results') / 'figures'
 
 APPROACHES = ['E2ERep', 'RandomRep', 'LGR', 'RGR', 'LoRA-R', 'DenseGR']
+NAMES = {'RandomRep': 'RandRep'}      # key in the saved results -> name in the paper, where they differ
 
 CATEGORIES = [
     # (key, label, facecolor, textcolor) - muted palette, good to bad: navy to slate blue for completed,
@@ -46,18 +47,10 @@ MODELS = {
     'VAD': {
         'suffix': '',
         'loss_suffix': '-V',
-        'titles': [
-            r'(a) Objective $\mathit{fit}_{\mathit{ERC}}\,/\,\mathcal{L}_{\mathit{ERC}}$',
-            r'(b) Objective $\mathcal{L}_{\mathit{VAD}}$',
-        ],
     },
     'UniAD': {
         'suffix': '_uniad',
         'loss_suffix': '-U',
-        'titles': [
-            r'(a) Objective $\mathit{fit}_{\mathit{ERC}}\,/\,\mathcal{L}_{\mathit{ERC}}$',
-            r'(b) Objective $\mathcal{L}_{\mathit{UniAD}}$',
-        ],
     },
 }
 
@@ -115,61 +108,50 @@ def plot(counts, model_cfg, out_path, n_routes):
         'pdf.fonttype': 42,
     })
 
-    fig, axes = plt.subplots(1, 2, figsize=(7.1, 2.55), sharey=True,
-                             gridspec_kw={'wspace': 0.10})
-
-    # Y positions: Original at top with a small gap before the 6 repaired approaches
-    ys = [0.0, 1.35, 2.35, 3.35, 4.35, 5.35, 6.35]
-    ylabels = ['Original'] + APPROACHES
-    bar_h = 0.68
+    # one column: the original model once, then the six approaches with either objective, as in fig:runs
+    rows, starts, y = [(0.0, 'Original', 'Original')], [], 1.35
+    for name, suffix in (('ERC', ''), ('TL', model_cfg['loss_suffix'])):
+        starts.append((y, name))
+        rows += [(y + i, a + suffix, NAMES.get(a, a)) for i, a in enumerate(APPROACHES)]
+        y += len(APPROACHES) + 0.35
     orig_completed = counts['Original']['comp_clean'] + counts['Original']['comp_inf']
 
-    suffixes = ['', model_cfg['loss_suffix']]
-    for ax, suf, title in zip(axes, suffixes, model_cfg['titles']):
-        row_keys = ['Original'] + [a + suf for a in APPROACHES]
-        for y, key in zip(ys, row_keys):
-            if key not in counts:
-                ax.text(n_routes / 2, y, 'running', ha='center', va='center',
-                        fontsize=7, color='#888888', style='italic')
-                continue
-            left = 0.0
-            for cat, label, fc, tcolor in CATEGORIES:
-                val = counts[key][cat]
-                ax.barh(y, val, left=left, height=bar_h, color=fc,
-                        edgecolor='white', linewidth=0.8,
-                        label=label if (ax is axes[0] and y == 0.0) else None)
-                if val >= 3.8:
-                    whole = key == 'Original' and all(float(v).is_integer() for v in counts[key].values())
-                    txt = f'{val:.0f}' if whole else f'{val:.1f}'
-                    ax.text(left + val / 2, y, txt, ha='center', va='center',
-                            fontsize=6.5, color=tcolor, zorder=5,
-                            bbox={'facecolor': fc, 'edgecolor': 'none', 'pad': 0.35})
-                left += val
+    fig, ax = plt.subplots(figsize=(3.45, 2.75))
+    fig.subplots_adjust(top=0.875, bottom=0.125, left=0.235, right=0.97)
+    for y, key, _ in rows:
+        if key not in counts:
+            ax.text(n_routes / 2, y, 'running', ha='center', va='center', fontsize=6.5, color='#888888', style='italic')
+            continue
+        whole = key == 'Original' and all(float(v).is_integer() for v in counts[key].values())
+        left = 0.0
+        for cat, label, fc, tcolor in CATEGORIES:
+            val = counts[key][cat]
+            ax.barh(y, val, left=left, height=0.76, color=fc, edgecolor='white', linewidth=0.6,
+                    label=label if key == 'Original' else None)
+            if val >= 3.2:
+                ax.text(left + val / 2, y - 0.02, f'{val:.0f}' if whole else f'{val:.1f}', ha='center', va='center_baseline',
+                        fontsize=6, color=tcolor, zorder=5, bbox={'facecolor': fc, 'edgecolor': 'none', 'pad': 0.3})
+            left += val
 
-        # Divider below Original and vertical reference line at Original's completed routes
-        ax.axhline(0.68, color='#cccccc', lw=0.6, ls=':')
-        ax.axvline(orig_completed, color='#222222', lw=0.8, ls='--', zorder=4)
-
-        ax.set_xlim(0, n_routes)
-        ax.set_xticks([0, 11, 22, 33, 44])
-        ax.set_xlabel('Mean routes (out of 44)')
-        ax.set_title(title, fontsize=8.5, pad=5)
-        ax.spines[['top', 'right']].set_visible(False)
-        ax.spines[['left', 'bottom']].set_color('#444444')
-        ax.tick_params(axis='y', length=0)
-
-    axes[0].set_yticks(ys)
-    axes[0].set_yticklabels(ylabels)
-    axes[0].get_yticklabels()[0].set_fontweight('bold')
-    axes[0].invert_yaxis()
-
-    handles, labels = axes[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc='upper center', ncol=len(CATEGORIES), frameon=False,
-               fontsize=7.3, handlelength=1.1, handletextpad=0.35,
-               columnspacing=1.4, bbox_to_anchor=(0.5, 0.99))
-    fig.subplots_adjust(top=0.81, bottom=0.18, left=0.11, right=0.99)
+    # thin lines between the blocks, and the routes that the original model completes
+    for y, name in starts:
+        ax.axhline(y - 0.675, color='#cccccc', lw=0.5, ls=':')
+        ax.text(-0.295, y, name, transform=ax.get_yaxis_transform(), fontsize=7.5, fontweight='bold', va='center')
+    ax.axvline(orig_completed, color='#222222', lw=0.7, ls='--', zorder=4)
+    ax.set_xlim(0, n_routes)
+    ax.set_xticks([0, 11, 22, 33, 44])
+    ax.tick_params(axis='x', labelsize=7, length=2.5, pad=2)
+    ax.set_xlabel('Mean routes (out of 44)', fontsize=7.5, labelpad=2)
+    ax.set_yticks([r[0] for r in rows], [r[2] for r in rows], fontsize=7.5)
+    ax.get_yticklabels()[0].set_fontweight('bold')
+    ax.tick_params(axis='y', length=0, pad=2)
+    ax.set_ylim(rows[-1][0] + 0.6, -0.6)
+    ax.spines[['top', 'right']].set_visible(False)
+    ax.spines[['left', 'bottom']].set_color('#444444')
+    fig.legend(*ax.get_legend_handles_labels(), loc='upper center', ncol=2, frameon=False, fontsize=7, handlelength=1.1,
+               handletextpad=0.4, columnspacing=1.6, labelspacing=0.25, borderaxespad=0, bbox_to_anchor=(0.56, 1.0))
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_path, bbox_inches='tight')
+    fig.savefig(out_path)
     plt.close(fig)
     print(f'figure: {out_path}')
 
@@ -228,7 +210,7 @@ def plot_transfer(summary, model_name, model_cfg, out_path):
     ax.spines[['top', 'right']].set_visible(False)
     ax.spines[['left', 'bottom']].set_color('#444444')
     handles = [Line2D([], [], ls='', marker=m, markersize=4.2 if m == 'o' else 3.6, markerfacecolor=c,
-                      markeredgecolor='white', markeredgewidth=0.4, label=k) for k, (c, m) in FAMILY.items()]
+                      markeredgecolor='white', markeredgewidth=0.4, label=NAMES.get(k, k)) for k, (c, m) in FAMILY.items()]
     ax.legend(handles=handles, loc='lower center', bbox_to_anchor=(0.5, 1.0), ncol=3, frameon=False,
               fontsize=7, handletextpad=0.15, columnspacing=1.4, labelspacing=0.25, borderaxespad=0.2)
     fig.savefig(out_path, bbox_inches='tight', pad_inches=0.02)
@@ -236,56 +218,62 @@ def plot_transfer(summary, model_name, model_cfg, out_path):
     print(f'figure: {out_path}')
 
 
-# fig:cases (VAD): front-camera frames of two routes, one row each: two frames of a run of the original model, then two
-# of a run of a repaired model (fit_ERC / L_ERC). Per row: (route, scenario type, [(approach, run, frames, title)]).
-# The frames (rgb_front, saved every 10 ticks of 20 Hz, i.e. every 0.5 s) were picked by eye: the moment before the
-# critical event and the event itself.
+# fig:cases (VAD): front-camera frames of two routes in one column, laid out as in the ISSRE paper: per route a row of
+# four consecutive frames of a run of the original model and one of a run of a repaired model (fit_ERC / L_ERC).
+# (route, title, [(row label, approach, run, first frame)]). The frames (rgb_front, saved every 10 ticks of 20 Hz, i.e.
+# every 0.5 s) were picked by eye around the critical event.
 CASES = [
-    ('3255', 'ParkingCrossingPedestrian',
-     [('Original', 'run1', (16, 17), 'Original: slows down for the pedestrian'),
-      ('E2ERep', 'seed1', (22, 23), r'E2ERep$_{\mathit{ERC}}$: speeds up and hits the pedestrian')]),
-    ('3575', 'InvadingTurn',
-     [('Original', 'run3', (19, 20), 'Original: hits the invading vehicle'),
-      ('LoRA-R', 'seed1', (18, 19), r'LoRA-R$_{\mathit{ERC}}$: passes the invading vehicle')]),
+    ('3255', '(a) Route 3255: a pedestrian steps out between parked cars',
+     [('Original', 'Original', 'run1', 16), (r'E2ERep$_{\mathit{ERC}}$', 'E2ERep', 'seed1', 20)]),
+    ('3575', '(b) Route 3575: an oncoming vehicle invades the lane',
+     [('Original', 'Original', 'run3', 18), (r'LoRA-R$_{\mathit{ERC}}$', 'LoRA-R', 'seed1', 17)]),
 ]
 FRAME_S = 0.5     # seconds between two saved front-camera frames
 
 
 def plot_cases(summary, out_path):
-    """Two rows of front-camera frames, one per example route, with the time and speed of each frame."""
+    """Front-camera frames of the routes of CASES: a row per run, time from left to right, with the speed of the car."""
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     from PIL import Image
 
     plt.rcParams.update({'font.family': 'serif', 'font.serif': ['Liberation Serif', 'DejaVu Serif'],
-                         'mathtext.fontset': 'stix', 'font.size': 7.5, 'pdf.fonttype': 42})
-    fig = plt.figure(figsize=(7.1, 2.95))
-    gs = fig.add_gridspec(2, 5, width_ratios=[1, 1, 0.06, 1, 1], wspace=0.03, hspace=0.42,
-                          left=0.0, right=1.0, top=0.9, bottom=0.0)
-    for row, (rid, scenario, runs) in enumerate(CASES):
-        for pair, (key, run, frames, title) in enumerate(runs):
+                         'mathtext.fontset': 'stix', 'font.size': 7, 'pdf.fonttype': 42})
+    # inches: page column, row labels, gaps, image size (16:9 without the top 15%), title and time label
+    width, left, gap, title_h, time_h, n = 3.45, 0.13, 0.025, 0.16, 0.12, 4
+    w = (width - left - (n - 1) * gap) / n
+    h = w * 9 / 16 * 0.85
+    height = len(CASES) * (title_h + 2 * h + gap) + time_h
+    fig = plt.figure(figsize=(width, height))
+    y = height
+    for rid, title, runs in CASES:
+        y -= title_h
+        fig.text((left + width) / 2 / width, (y + 0.035) / height, title, ha='center', va='bottom', fontsize=7.2)
+        for row, (label, key, run, first) in enumerate(runs):
             info = summary['approaches'][key][run]
             rec = load_routes(info['dir'], {rid})[rid]
             folder = Path(glob.glob(str(REPO / info['dir'] / 'g*' / rec['save_name']))[0])
-            axes = [fig.add_subplot(gs[row, 3 * pair + k]) for k in range(2)]
-            for ax, fr in zip(axes, frames):
-                ax.imshow(Image.open(folder / 'rgb_front' / f'{fr:04d}.jpg'))
+            y -= h + gap * row
+            fig.text(0.055 / width, (y + h / 2) / height, label, rotation=90, ha='center', va='center', fontsize=6.5)
+            for k in range(n):
+                fr = first + k
+                ax = fig.add_axes([(left + k * (w + gap)) / width, y / height, w / width, h / height])
+                im = Image.open(folder / 'rgb_front' / f'{fr:04d}.jpg')
+                im = im.crop((0, round(0.15 * im.height), im.width, im.height))
+                ax.imshow(im.resize((600, round(600 * im.height / im.width)), Image.LANCZOS), aspect='auto')
                 speed = json.loads((folder / 'meta' / f'{fr:04d}.json').read_text())['speed']
-                ax.text(0.02, 0.04, f't = {fr * FRAME_S:.1f} s,  {speed:.1f} m/s', transform=ax.transAxes,
-                        color='white', fontsize=6.8, va='bottom',
-                        bbox={'facecolor': 'black', 'alpha': 0.55, 'edgecolor': 'none', 'pad': 1.2})
+                ax.text(0.025, 0.05, f'{speed:.1f} m/s', transform=ax.transAxes, color='white', fontsize=5.8, va='bottom',
+                        bbox={'facecolor': 'black', 'alpha': 0.55, 'edgecolor': 'none', 'pad': 0.8})
                 ax.set_xticks([])
                 ax.set_yticks([])
                 for sp in ax.spines.values():
                     sp.set_color('#444444')
-                    sp.set_linewidth(0.5)
-            box0, box1 = axes[0].get_position(), axes[1].get_position()
-            fig.text((box0.x0 + box1.x1) / 2, box0.y1 + 0.012, title, ha='center', va='bottom', fontsize=7.5)
-        top = fig.axes[-1].get_position().y1
-        fig.text(0.5, top + 0.075, f'({"ab"[row]}) Route {rid} ({scenario})', ha='center', va='bottom',
-                 fontsize=8, fontweight='bold')
-    fig.savefig(out_path, bbox_inches='tight', pad_inches=0.02, dpi=300)
+                    sp.set_linewidth(0.4)
+    for k in range(n):
+        fig.text((left + k * (w + gap) + w / 2) / width, 0.0,
+                 '$t$' if k == 0 else f'$t$ + {k * FRAME_S:g} s', ha='center', va='bottom', fontsize=7)
+    fig.savefig(out_path, dpi=600)
     plt.close(fig)
     print(f'figure: {out_path}')
 

@@ -1,24 +1,36 @@
-"""Statistics of the paper, as in ContrRep (GECCO 2024): the two-sided Mann-Whitney U test at alpha = 0.05 over
-the runs of two approaches (unpaired), then the Vargha-Delaney A12 with Kitchenham et al.'s (2017) categories;
-per route, in closed loop, the Wilcoxon signed-rank test. Used by openloop_table.py and closedloop_table.py."""
-from math import comb
+"""Statistics of the paper. Two approaches are compared by the difference of their means over the runs, with a 95 %
+t confidence interval (of the paired differences for matched runs, else Welch's), and, for matched runs, by how many
+runs of the first approach are better. The intervals are pointwise. For the appendix also exact tests: the
+signed-rank test for matched runs (smallest two-sided p with five pairs: 0.0625), else the Mann-Whitney U test with the
+Vargha-Delaney A12. In closed loop, a run's driving score is its mean over the 44 routes, so a run is one observation;
+the Wilcoxon signed-rank test over the routes (per_route) is supplementary. Used by openloop_table.py and
+closedloop_table.py."""
+import re
+from itertools import product
 
 import numpy as np
-from scipy.stats import permutation_test, wilcoxon
+from scipy.stats import permutation_test, rankdata, t as student, ttest_ind, wilcoxon
 
-ALPHA = 0.05
-STRENGTHS = ['negligible', 'small', 'medium', 'large']
+RUNS = 5                    # runs per approach; only complete approaches are compared (the original model: 4 or more)
+MATCHED = {('LGR', 'E2ERep'), ('RGR', 'RandomRep'), ('E2ERep', 'RandPert')}   # run k of both changes the same weights
+
+
+def base(key):
+    """Approach of a key, without the suffix of the training loss (-V: L_VAD, -U: L_UniAD)."""
+    return re.sub(r'-[VU]$', '', key)
+
+
+def matched(a, b):
+    """Whether run k of a and run k of b are a pair, by design and not by result: they change the same weights (RQ1,
+    RandPert), or they are the same approach under the two objectives (RQ3: the same weights and, for the gradient
+    approaches, the same seed and so the same order of the training inputs). RQ2 compares which weights change, so
+    its runs differ in the weights and are not paired."""
+    return a != b and (base(a) == base(b) or (base(a), base(b)) in MATCHED)
 
 
 def a12(x, y):
     """Vargha-Delaney A12: probability that a value of x is larger than one of y (ties count half)."""
     return sum((a > b) + 0.5 * (a == b) for a in x for b in y) / (len(x) * len(y))
-
-
-def a12_category(a):
-    """Kitchenham et al.'s strength of an A12 value, by its distance from 0.5 (as in ContrRep, GECCO 2024)."""
-    d = abs(a - 0.5)
-    return 'negligible' if d < 0.056 else 'small' if d < 0.138 else 'medium' if d < 0.214 else 'large'
 
 
 def mann_whitney(x, y):
@@ -28,16 +40,50 @@ def mann_whitney(x, y):
                                   n_resamples=np.inf, vectorized=True).pvalue)
 
 
-def testable(n, m):
-    """Whether n against m runs can be significant at all: the smallest two-sided p of the exact test is
-    2 / C(n + m, n), e.g. 0.008 for 5 against 5 and 0.036 for 5 against 3, but 0.095 for 5 against 2."""
-    return min(n, m) > 0 and 2 / comb(n + m, n) < ALPHA
+def signed_rank(d):
+    """Two-sided exact Wilcoxon signed-rank test of paired differences (zeros dropped, ties by mean ranks): all signs
+    are enumerated."""
+    d = np.asarray([v for v in d if v != 0], float)
+    if not len(d):
+        return 1.0
+    r = rankdata(np.abs(d))
+    w = abs(float((np.sign(d) * r).sum()))
+    return float(np.mean([abs(np.dot(s, r)) >= w - 1e-9 for s in product((-1, 1), repeat=len(d))]))
 
 
-def compare(x, y):
-    """Mann-Whitney U, A12 and, if significant, its strength, of the runs x against the runs y."""
-    p, eff = mann_whitney(x, y), a12(x, y)
-    return {'p': p, 'A12': eff, 'strength': a12_category(eff) if p < ALPHA else None}
+def compare(a, b, x, y, higher_is_better):
+    """Approach a against b; x and y: {run number: value}. None unless both are complete."""
+    if len(x) < RUNS or len(y) < (RUNS - 1 if b == 'Original' else RUNS):
+        return None
+    if matched(a, b):
+        if set(x) != set(y):
+            raise ValueError(f'{a} vs {b}: runs {sorted(x)} and {sorted(y)} do not match')
+        d = np.array([x[k] - y[k] for k in sorted(x)], float)
+        half = float(student.ppf(0.975, len(d) - 1) * d.std(ddof=1) / len(d) ** 0.5)
+        return {'diff': float(d.mean()), 'low': float(d.mean()) - half, 'high': float(d.mean()) + half, 'paired': True,
+                'better': int(((d > 0) if higher_is_better else (d < 0)).sum()), 'runs': [len(d), len(d)],
+                'p': signed_rank(d)}
+    x, y = np.array(list(x.values()), float), np.array(list(y.values()), float)
+    ci = ttest_ind(x, y, equal_var=False).confidence_interval(0.95)
+    return {'diff': float(x.mean() - y.mean()), 'low': float(ci.low), 'high': float(ci.high), 'paired': False,
+            'runs': [len(x), len(y)], 'p': mann_whitney(x, y), 'A12': a12(x, y)}
+
+
+def describe(name, t):
+    """One line of text of a compare() result."""
+    return (f"{name:45s} {t['diff']:+.4f} [{t['low']:+.4f}, {t['high']:+.4f}]"
+            + (f", better in {t['better']}/{t['runs'][0]} matched runs, p = {t['p']:.4f}" if t['paired']
+               else f", p = {t['p']:.4f}, A12 = {t['A12']:.2f}"))
+
+
+def cells(t, digits):
+    """LaTeX cells of a compare() result: difference, interval, matched runs in which the left approach is better (k/5)
+    or, for independent runs, A12, and p of the exact test."""
+    if t is None:
+        return ['--', '', '', '']
+    num = lambda v: f'{v:+.{digits}f}'.replace('-', '$-$').replace('+', '$+$')  # noqa: E731
+    return [num(t['diff']), f"[{num(t['low'])}, {num(t['high'])}]",
+            f"{t['better']}/{t['runs'][0]}" if t['paired'] else f"{t['A12']:.2f}", f"{t['p'] + 1e-9:.3f}"]
 
 
 def per_route(x, y):
@@ -55,17 +101,6 @@ def holm(p):
         worst = max(worst, min(1.0, (len(p) - i) * q))
         out[name] = worst
     return out
-
-
-def test_mark(test, higher_is_better):
-    """GECCO 2024 (ContrRep) notation: equiv if not significant; otherwise one to four check marks if the left
-    approach is better (cross marks if worse), for a negligible, small, medium or large A12."""
-    if test is None:
-        return '--'
-    if test['strength'] is None:
-        return '$\\equiv$'
-    better = (test['A12'] > 0.5) == higher_is_better
-    return ('\\ding{51}' if better else '\\ding{55}') * (STRENGTHS.index(test['strength']) + 1)
 
 
 SHADES = (10, 65)           # cell shade (% of the colour) for the smallest and for the largest distance in the column
