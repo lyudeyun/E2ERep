@@ -7,6 +7,14 @@ import requests
 import os.path
 
 
+def not_driven(status):
+    """True if a route's record says nothing about the model (the simulator, the agent or its setup failed, or the
+    route never ended). Such a route is driven again on resume and is not scored. Used by route_indexer.py and by
+    trel/closed_loop/{launch,run_batch}.sh and trel/analysis/closedloop_table.py."""
+    return status in ('Failed', 'Started') or any(s in status for s in (
+        'Simulation crashed', 'Agent crashed', "couldn't be set up", 'sensors were invalid'))
+
+
 def autodetect_proxy():
     proxies = {}
 

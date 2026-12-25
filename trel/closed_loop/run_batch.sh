@@ -61,9 +61,9 @@ print(hashlib.md5(b''.join(z.read(n) for n in sorted(z.namelist()) if '/data/' i
       if [[ "$model" != orig && -f "$out/patch.sha256" && "$(cat "$out/patch.sha256")" != "$(sha256sum "$model" | cut -d' ' -f1)" ]]; then
         log "FAIL  slot $slot: $out holds a run of another model than $model"; continue
       fi
-      if python3 -c "import json,sys; d=json.load(open(sys.argv[1]))['_checkpoint']; n,t=d['progress']; \
-sys.exit(0 if n == t and len(d['records']) == t and not any(s in r['status'] for r in d['records'] \
-for s in ('Simulation crashed', 'Agent crashed', 'be set up')) else 1)" "$out/g0/result.json" 2>/dev/null; then
+      if PYTHONPATH="$REPO/leaderboard" python3 -c "import json,sys; from leaderboard.utils.checkpoint_tools import not_driven; \
+d=json.load(open(sys.argv[1]))['_checkpoint']; n,t=d['progress']; \
+sys.exit(0 if n == t and len(d['records']) == t and not any(not_driven(r['status']) for r in d['records']) else 1)" "$out/g0/result.json" 2>/dev/null; then
         log "SKIP  slot $slot: $out (finished)"; continue
       fi
       log "START slot $slot: $out"

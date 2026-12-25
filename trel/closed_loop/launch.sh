@@ -99,8 +99,9 @@ for i in "${!pids[@]}"; do
 done
 
 # finished = every group's leaderboard checkpoint reports all its routes done
-done_all=$(python - "$OUT" "${GROUPS_[@]}" <<'PY'
+done_all=$(PYTHONPATH="$REPO/leaderboard" python - "$OUT" "${GROUPS_[@]}" <<'PY'
 import json, sys
+from leaderboard.utils.checkpoint_tools import not_driven
 ok = True
 for k in sys.argv[2:]:
     try:
@@ -108,7 +109,7 @@ for k in sys.argv[2:]:
         n, total = d['_checkpoint']['progress']
         recs = d['_checkpoint']['records']
         ok &= n == total and len(recs) == total
-        ok &= not any(s in r['status'] for r in recs for s in ('Simulation crashed', 'Agent crashed', "couldn't be set up"))
+        ok &= not any(not_driven(r['status']) for r in recs)
     except Exception:
         ok = False
 print(int(ok))

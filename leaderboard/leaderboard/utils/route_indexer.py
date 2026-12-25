@@ -4,7 +4,7 @@ from dictor import dictor
 import copy
 
 from leaderboard.utils.route_parser import RouteParser
-from leaderboard.utils.checkpoint_tools import fetch_dict
+from leaderboard.utils.checkpoint_tools import fetch_dict, not_driven
 
 
 class RouteIndexer():
@@ -80,7 +80,7 @@ class RouteIndexer():
                     print("Problem reading checkpoint. Checkpoint routes don't match the current ones")
                     return False
 
-                if route_data[check_index]['status'] not in ['Failed', 'Failed - Simulation crashed', 'Failed - Agent crashed', 'Failed - Simulation crashed']:
+                if not not_driven(route_data[check_index]['status']):
                     check_index += 1
                 else:
                     resume_index = check_index
