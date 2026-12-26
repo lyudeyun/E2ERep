@@ -195,7 +195,7 @@ def result_figures(summary, model_name, fig_dir):
     colors = ['#66c2a5', '#fc8d62', '#8da0cb', '#e78ac3', '#a6d854', '#ffd92f']
     objectives = [r'Objective $\mathit{ERC}$', r'Objective $\mathit{TL}$']     # as the subscripts of the paper
     metrics = {'l2_3': (r'$\mu_{\mathtt{L2\_Err}}$ (m)', r'$\mu_{\mathtt{L2\_Err}}(M_{\mathrm{orig}}, D_{\mathrm{test}})$ = %.3f', 'l2'),
-               'tcol': (r'$\mathtt{\#colls}$', r'$\mathtt{\#colls}(M_{\mathrm{orig}}, D_{\mathrm{test}})$ = %d', 'colls')}
+               'tcol': (r'$\#\mathtt{colls}$', r'$\#\mathtt{colls}(M_{\mathrm{orig}}, D_{\mathrm{test}})$ = %d', 'colls')}
     fig_dir.mkdir(parents=True, exist_ok=True)
     plt.rcParams.update({'font.size': 14, 'pdf.fonttype': 42})   # single column: ~7 pt at \\columnwidth
     paths = []
@@ -534,7 +534,7 @@ def comparison_figures(summary_file):
             ax.set_position([box.x0 - 0.004, box.y0, box.width - 0.004, box.height])
         edges = [-0.6] + [yy - 0.75 for yy, _ in heads[1:]] + [y - 0.2]
         for m, (name, model, tests, _) in enumerate(models):
-            for ax, k, title in zip(axes[3 * m:], (*TEST_KEYS, 'DS'), ('$\\mu_{\\mathtt{L2\\_Err}}$ (m)', '$\\mathtt{\\#colls}$', 'Driving score')):
+            for ax, k, title in zip(axes[3 * m:], (*TEST_KEYS, 'DS'), ('$\\mu_{\\mathtt{L2\\_Err}}$ (m)', '$\\#\\mathtt{colls}$', 'Driving score')):
                 reach = 0
                 for yy, _, items in rows:
                     for objective, offset, a, b in items:
